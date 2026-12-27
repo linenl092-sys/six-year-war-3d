@@ -8,8 +8,10 @@
     "fetch-vendor": "node scripts/fetch-vendor.mjs",
     "sync-data": "node scripts/sync-data.mjs",
     "sync-novel": "node scripts/sync-novel.mjs",
-    "build": "node scripts/build.mjs && node scripts/build-novel.mjs",
+    "sync-codex": "node scripts/sync-codex.mjs",
+    "build": "node scripts/build.mjs && node scripts/build-novel.mjs && node scripts/build-codex.mjs",
     "build:novel": "node scripts/build-novel.mjs",
+    "build:codex": "node scripts/build-codex.mjs",
     "deploy": "cf deploy ./dist",
     "deploy:preview": "cf previews deploy ./dist"
   },

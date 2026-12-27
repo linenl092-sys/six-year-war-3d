@@ -2306,10 +2306,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// 離線 file:// 雙擊開啟根目錄 index.html 時，「讀原著」改導向線上閱讀器
-const btnReadNovel = document.getElementById('btn-read-novel');
-if (btnReadNovel && window.location.protocol === 'file:') {
-  btnReadNovel.setAttribute('href', 'https:' + '//linenl092-sys.github.io/six-year-war-3d/novel/');
+// 離線 file:// 雙擊開啟根目錄 index.html 時，連結改導向線上版
+if (window.location.protocol === 'file:') {
+  const base = 'https:' + '//linenl092-sys.github.io/six-year-war-3d';
+  const btnReadNovel = document.getElementById('btn-read-novel');
+  const btnOpenCodex = document.getElementById('btn-open-codex');
+  if (btnReadNovel) btnReadNovel.setAttribute('href', `${base}/novel/`);
+  if (btnOpenCodex) btnOpenCodex.setAttribute('href', `${base}/codex/`);
 }
 
 // 初始化顯示

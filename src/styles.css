@@ -257,43 +257,56 @@ body {
   color: var(--text-dim);
 }
 
-.brand-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
 .brand-title {
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   color: #f8fafc;
-  white-space: nowrap;
 }
 
-.brand-novel-btn {
+.brand-links {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.brand-link-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px 7px;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 6px;
   border-radius: 5px;
   font-size: 11px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
   text-decoration: none;
   white-space: nowrap;
-  flex-shrink: 0;
   color: #e6ca8a;
   background: rgba(200, 164, 93, 0.14);
-  border: 1px solid rgba(200, 164, 93, 0.52);
+  border: 1px solid rgba(200, 164, 93, 0.48);
   transition: background 0.16s, border-color 0.16s, color 0.16s;
 }
 
-.brand-novel-btn:hover {
+.brand-link-btn:hover {
   background: rgba(200, 164, 93, 0.28);
   border-color: #e6ca8a;
   color: #fff6dc;
+}
+
+.brand-link-codex {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.brand-link-codex:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: #7dd3fc;
+  color: #f0f9ff;
 }
 
 .brand-phase-row {
@@ -1842,10 +1855,6 @@ body {
   #hud-brand {
     width: 220px;
     padding: 9px 11px;
-  }
-  .brand-title-row {
-    flex-wrap: wrap;
-    gap: 4px;
   }
   #map-mode-bar {
     top: auto;

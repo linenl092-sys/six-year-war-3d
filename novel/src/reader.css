@@ -893,6 +893,7 @@ body {
   }
   .hdr-sandtable .lbl-full { display: none; }
   .hdr-sandtable .lbl-short { display: inline; }
+  .hdr-codex .lbl-full { display: none; }
   #btn-toc .lbl-full { display: none; }
   #reader-main {
     padding: 16px 12px 54px;

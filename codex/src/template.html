@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《白族戰爭》世界觀設定集與戰史圖鑑</title>
+  <meta name="description" content="《白族戰爭》完整世界觀設定集與數位戰史檔案：收錄二十三人族支系、八大魔族亞種、三代／四代魔法科技、十六國檔案、戰役紀錄、六年年表與人口經濟統計。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="《白族戰爭》世界觀設定集與戰史圖鑑" />
+  <meta property="og:description" content="二十三人族、八大魔族、魔法五大分支、十六國歷程與六年年表，支援即時全域搜尋。" />
+  <meta property="og:url" content="https://linenl092-sys.github.io/six-year-war-3d/codex/" />
+  <meta property="og:image" content="https://linenl092-sys.github.io/six-year-war-3d/preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="《白族戰爭》世界觀設定集與戰史圖鑑" />
+  <meta name="twitter:description" content="二十三人族、八大魔族、魔法五大分支、十六國歷程與六年年表，支援即時全域搜尋。" />
+  <meta name="twitter:image" content="https://linenl092-sys.github.io/six-year-war-3d/preview.png" />
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <header id="codex-header">
+    <div class="hdr-left">
+      <a class="hdr-btn hdr-accent" href="../" title="前往《白族戰爭》2.5D 戰略沙盤">
+        <span class="ico">🗺</span><span class="lbl-full">2.5D 沙盤</span><span class="lbl-short">沙盤</span>
+      </a>
+      <a class="hdr-btn hdr-novel" href="../novel/" title="線上閱讀《白族戰爭》主線小說">
+        <span class="ico">📖</span><span class="lbl-full">讀原著</span><span class="lbl-short">原著</span>
+      </a>
+    </div>
+    <div class="hdr-title">《白族戰爭》設定集與圖鑑</div>
+    <div class="hdr-right">
+      <button id="btn-theme" class="hdr-btn" type="button" title="切換深色／淺色主題" aria-label="切換深色或淺色主題">☀</button>
+    </div>
+  </header>
+
+  <section class="codex-hero">
+    <div class="hero-kicker">THE WHITE WAR · WORLD CODEX &amp; ARCHIVE</div>
+    <h1 class="hero-title">世界觀設定集與戰史圖鑑</h1>
+    <p class="hero-subtitle">二十三人族支系・八大魔族亞種・三／四代魔法科技・十六國檔案・戰役與六年年表</p>
+  </section>
+
+  <nav id="codex-subnav" class="codex-subnav" aria-label="設定集分類與搜尋">
+    <div class="subnav-inner">
+      <div class="search-wrap">
+        <span class="search-ico" aria-hidden="true">⌕</span>
+        <input id="codex-search" type="search" placeholder="搜尋種族、國家、魔法、戰役、年表…" aria-label="全域搜尋設定集" />
+        <button id="btn-search-clear" class="search-clear hidden" type="button" aria-label="清除搜尋">✕</button>
+      </div>
+      <div id="codex-tabs" class="codex-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="races" role="tab" aria-selected="true">種族與鐵則</button>
+        <button type="button" class="tab-btn" data-tab="magitech" role="tab" aria-selected="false">魔法與軍工</button>
+        <button type="button" class="tab-btn" data-tab="nations" role="tab" aria-selected="false">十六國檔案</button>
+        <button type="button" class="tab-btn" data-tab="battles" role="tab" aria-selected="false">戰役檔案</button>
+        <button type="button" class="tab-btn" data-tab="timeline" role="tab" aria-selected="false">六年年表</button>
+        <button type="button" class="tab-btn" data-tab="economy" role="tab" aria-selected="false">人口與經濟</button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="codex-main">
+    <section id="search-results" class="search-results hidden" aria-live="polite"></section>
+    <section id="tab-content" class="tab-content" aria-live="polite"></section>
+  </main>
+
+  <footer class="codex-footer">
+    <p>《白族戰爭》數位檔案室 · 搭配 <a href="../">2.5D 戰略沙盤</a> 與 <a href="../novel/">主線小說線上閱讀器</a> 使用</p>
+  </footer>
+
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
