@@ -1,0 +1,19 @@
+{
+  "name": "six-year-war-3d",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "《白族戰爭》2.5D 軍事指揮室沙盤（Three.js 離線單檔版）",
+  "scripts": {
+    "fetch-vendor": "node scripts/fetch-vendor.mjs",
+    "sync-data": "node scripts/sync-data.mjs",
+    "build": "node scripts/build.mjs",
+    "deploy": "cf deploy ./dist",
+    "deploy:preview": "cf previews deploy ./dist"
+  },
+  "devDependencies": {
+    "cf": "^1.4.0",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  }
+}

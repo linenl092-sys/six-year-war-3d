@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《白族戰爭》2.5D 軍事指揮室沙盤</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div id="canvas-root" aria-label="白族戰爭 2.5D 戰略沙盤"></div>
+  <div id="labels-layer" aria-hidden="true"></div>
+  <div id="troops-layer" aria-hidden="true"></div>
+
+  <!-- 左上角指揮識別牌 -->
+  <header id="hud-brand" class="panel">
+    <div class="brand-top">
+      <span class="brand-dot" id="phase-dot"></span>
+      <span class="brand-kicker">TACTICAL COMMAND ROOM · 1000×620</span>
+    </div>
+    <h1 class="brand-title">白族戰爭・戰略沙盤</h1>
+    <div class="brand-phase-row">
+      <span id="phase-badge" class="phase-badge">戰前態勢</span>
+      <span id="month-badge" class="mono muted">第 0 年（戰前）</span>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi-item">
+        <span class="kpi-label">累計死難估算</span>
+        <span id="kpi-dead" class="kpi-value mono">0</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">佔領國家</span>
+        <span id="kpi-occupied" class="kpi-value mono">0 / 15</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">活躍戰役</span>
+        <span id="kpi-battles" class="kpi-value mono">0</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 頂部中央《鋼鐵雄心》風格地圖模式切換條 -->
+  <nav id="map-mode-bar" aria-label="地圖濾鏡模式">
+    <div class="map-mode-pills panel" role="tablist">
+      <button type="button" class="mode-btn active" data-mapmode="political" role="tab" aria-selected="true" title="政權控制模式 (1)"><kbd>1</kbd><span>政權</span></button>
+      <button type="button" class="mode-btn" data-mapmode="factions" role="tab" aria-selected="false" title="陣營同盟模式 (2)"><kbd>2</kbd><span>陣營</span></button>
+      <button type="button" class="mode-btn" data-mapmode="ethnic" role="tab" aria-selected="false" title="族群與魔族分布 (3)"><kbd>3</kbd><span>族群</span></button>
+      <button type="button" class="mode-btn" data-mapmode="casualty" role="tab" aria-selected="false" title="傷亡熱力圖 (4)"><kbd>4</kbd><span>戰損</span></button>
+    </div>
+    <div id="map-mode-legend" class="panel map-mode-legend hidden" aria-live="polite"></div>
+  </nav>
+
+  <!-- 右上角視角控制與圖層開關 -->
+  <aside id="hud-controls">
+    <div class="view-buttons">
+      <button id="btn-game-mode" class="ctrl-btn game-mode-btn" type="button" title="切換《總署長的六年》模擬兵棋模式 (G)">總署長模式</button>
+      <button id="btn-wargame-mode" class="ctrl-btn wargame-mode-btn" type="button" title="切換《東大陸輕戰棋》回合制戰棋模式 (W)">東大陸戰棋</button>
+      <button id="btn-measure" class="ctrl-btn" type="button" title="參謀部戰術測距儀 (M)">測距</button>
+      <button id="btn-reset-view" class="ctrl-btn" type="button" title="重置視角 (R)">重置視角</button>
+      <button id="btn-topdown-view" class="ctrl-btn" type="button" title="正俯視 (T)">正俯視</button>
+      <button id="btn-toggle-layers" class="ctrl-btn icon-btn" type="button" title="展開／折疊圖層面板">圖層</button>
+    </div>
+
+    <div id="layers-panel" class="panel">
+      <div class="panel-sec-title">沙盤圖層</div>
+      <div class="layer-list">
+        <label class="layer-toggle"><input type="checkbox" id="chk-territories" checked /><span class="swatch sw-plate"></span><span>領土板塊與戰線</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-railways" checked /><span class="swatch sw-rail"></span><span>戰略鐵路與斷點</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-arrows" checked /><span class="swatch sw-arrow"></span><span>攻勢弧線</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-cities" checked /><span class="swatch sw-city"></span><span>重點城市</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-battles" checked /><span class="swatch sw-battle"></span><span>戰役光柱</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-resources" checked /><span class="swatch sw-resource"></span><span>戰略資源節點</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-minor-battles" checked /><span class="swatch sw-minor-battle"></span><span>次級交鋒（19 場）</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-labels" checked /><span class="swatch sw-label"></span><span>國家標籤</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-troops" checked /><span class="swatch sw-troops"></span><span>前線兵力數字</span></label>
+        <label class="layer-toggle highlight-toggle"><input type="checkbox" id="chk-bars" /><span class="swatch sw-bar"></span><span>3D 人口／傷亡柱</span></label>
+      </div>
+
+      <div id="bar-mode-wrap" class="bar-mode-wrap hidden">
+        <div class="segmented" role="tablist" aria-label="柱狀圖數據模式">
+          <button type="button" class="seg-btn active" data-barmode="population">戰前人口</button>
+          <button type="button" class="seg-btn" data-barmode="casualties">戰爭傷亡</button>
+          <button type="button" class="seg-btn" data-barmode="density">人口密度</button>
+        </div>
+        <div id="bar-legend" class="bar-legend"></div>
+      </div>
+
+      <label class="layer-toggle highlight-toggle popdots-toggle"><input type="checkbox" id="chk-popdots" /><span class="swatch sw-popdots"></span><span>3D 紫點人口（1點=10萬）</span></label>
+      <div id="popdots-wrap" class="popdots-wrap hidden">
+        <div id="popdots-status" class="popdots-status mono">存活 2,278 點（2.278 億）｜已熄滅 0 點（0 萬）</div>
+        <label class="popdots-subtoggle"><input type="checkbox" id="chk-popdots-embers" checked /><span>保留灰燼殘點</span></label>
+      </div>
+
+      <div class="panel-sec-title legend-title">階段與線型圖例</div>
+      <div class="mini-legend">
+        <div class="ml-row">
+          <span class="ml-chip"><i style="background:#38bdf8"></i>藍線</span>
+          <span class="ml-chip"><i style="background:#22c55e"></i>綠線</span>
+          <span class="ml-chip"><i style="background:#eab308"></i>黃線</span>
+        </div>
+        <div class="ml-row">
+          <span class="ml-line-chip"><b class="ln-solid"></b>陸路</span>
+          <span class="ml-line-chip"><b class="ln-air"></b>空運</span>
+          <span class="ml-line-chip"><b class="ln-naval"></b>海運</span>
+          <span class="ml-line-chip"><b class="ln-withdraw"></b>撤軍</span>
+          <span class="ml-line-chip"><b class="ln-allied"></b>聯軍反擊</span>
+        </div>
+        <div class="ml-row">
+          <span class="ml-line-chip"><b class="ln-rail"></b>鐵路</span>
+          <span class="ml-line-chip"><b class="ln-plateau"></b>高原幹線</span>
+          <span class="ml-chip"><i style="background:#ef4444"></i>斷點 ✕</span>
+        </div>
+        <div class="ml-row ml-troop-row">
+          <span class="ml-chip"><span class="ml-troop-txt rep">兩姑寺</span></span>
+          <span class="ml-chip"><span class="ml-troop-txt foe">聯軍／帝國</span></span>
+          <span class="ml-chip"><span class="ml-troop-txt enc">被合圍</span></span>
+          <span class="ml-chip"><span class="ml-troop-pow">被俘／全殲</span></span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 右側滑出獨立情報面板 -->
+  <section id="intel-drawer" class="panel" aria-live="polite" aria-hidden="true">
+    <div class="drawer-header">
+      <div class="drawer-tag-row">
+        <span id="drawer-kind" class="drawer-kind">情報檔案</span>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="關閉情報面板">✕</button>
+      </div>
+      <h2 id="drawer-title" class="drawer-title">—</h2>
+      <div id="drawer-subtitle" class="drawer-subtitle"></div>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </section>
+
+  <!-- 底部時間軸控制塢 -->
+  <footer id="timeline-dock" class="panel">
+    <div class="dock-top">
+      <div class="transport">
+        <button id="btn-prev" class="ctrl-btn small" type="button" title="上個月 (←)">‹</button>
+        <button id="btn-play" class="ctrl-btn play-btn" type="button" title="播放／暫停 (Space)">▶ 播放</button>
+        <button id="btn-next" class="ctrl-btn small" type="button" title="下個月 (→)">›</button>
+        <button id="btn-speed" class="ctrl-btn small mono" type="button" title="切換播放倍速">1×</button>
+      </div>
+
+      <div class="slider-zone">
+        <div class="slider-track-wrap">
+          <div class="phase-rail" aria-hidden="true">
+            <span class="rail-seg rail-blue" style="left:1.39%;width:31.94%"></span>
+            <span class="rail-seg rail-green" style="left:33.33%;width:33.33%"></span>
+            <span class="rail-seg rail-yellow" style="left:66.67%;width:33.33%"></span>
+          </div>
+          <div id="battle-ticks" class="battle-ticks" aria-hidden="true"></div>
+          <input id="month-slider" type="range" min="0" max="72" step="1" value="0" aria-label="時間軸月份（0 至 72 月）" />
+        </div>
+        <div id="year-snaps" class="year-snaps"></div>
+      </div>
+    </div>
+
+    <button id="briefing-bar" class="briefing-bar" type="button" title="點擊在右側展開當月完整戰史">
+      <span id="briefing-tag" class="briefing-tag mono">Y0</span>
+      <span id="briefing-title" class="briefing-title">白族戰爭爆發前夕</span>
+      <span id="briefing-summary" class="briefing-summary"></span>
+      <span class="briefing-cta">詳情 ▸</span>
+    </button>
+  </footer>
+
+  <!-- 左下方懸浮參謀部戰術測距儀面板 -->
+  <section id="measure-hud" class="panel hidden" aria-live="polite">
+    <div class="measure-head">
+      <div>
+        <div class="measure-kicker">GENERAL STAFF RULER · 2,100 km 基準</div>
+        <h2 class="measure-title">參謀部戰術測距儀</h2>
+      </div>
+      <span id="measure-scale" class="mono muted measure-scale">—</span>
+    </div>
+    <div id="measure-body" class="measure-body"></div>
+    <div class="measure-actions">
+      <button id="btn-measure-undo" class="ctrl-btn small" type="button">撤銷上一點</button>
+      <button id="btn-measure-clear" class="ctrl-btn small" type="button">清除</button>
+      <button id="btn-measure-exit" class="ctrl-btn small" type="button">退出測距</button>
+    </div>
+  </section>
+
+  <!-- 《總署長的六年》遊戲專屬 HUD 掛載層 -->
+  <div id="game-root" class="game-root hidden" aria-hidden="true"></div>
+
+  <!-- 《東大陸輕戰棋》v4.0 專屬 HUD 掛載層 -->
+  <div id="wargame-root" class="wargame-root hidden" aria-hidden="true"></div>
+
+  <!-- 懸停提示框 -->
+  <div id="hover-tooltip" class="tooltip hidden" role="tooltip"></div>
+
+  <div class="controls-hint">左鍵旋轉・滾輪縮放・右鍵平移・G 總署長模式・W 東大陸戰棋・1-4 濾鏡・M 測距・Space 播放・R 重置・T 俯視</div>
+
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
