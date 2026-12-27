@@ -55,11 +55,20 @@ async function build() {
   fs.mkdirSync(distDir, { recursive: true });
   fs.writeFileSync(distOutFile, finalHtml, 'utf8');
 
+  const previewSrc = path.join(rootDir, 'docs', 'preview.png');
+  const distPreviewFile = path.join(distDir, 'preview.png');
+  if (fs.existsSync(previewSrc)) {
+    fs.copyFileSync(previewSrc, distPreviewFile);
+  }
+
   const bytes = Buffer.byteLength(finalHtml, 'utf8');
   const kb = (bytes / 1024).toFixed(1);
   const mb = (bytes / (1024 * 1024)).toFixed(2);
   console.log(`[build] 完成！輸出 ${outFile}`);
   console.log(`[build] 同步輸出部署檔：${distOutFile}`);
+  if (fs.existsSync(distPreviewFile)) {
+    console.log(`[build] 同步複製預覽圖：${distPreviewFile}`);
+  }
   console.log(`[build] 檔案大小：${bytes.toLocaleString('en-US')} bytes (${kb} KB / ${mb} MB)`);
   console.log(`[build] 內嵌 JS：${rawJs.length.toLocaleString('en-US')} chars，內嵌 CSS：${safeCss.length.toLocaleString('en-US')} chars`);
   console.log(`[build] 耗時：${Date.now() - start} ms`);
