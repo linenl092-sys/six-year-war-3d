@@ -1780,9 +1780,24 @@ body {
   background: rgba(14, 116, 144, 0.8);
 }
 
+@media (max-width: 1480px) {
+  #map-mode-bar {
+    left: 306px;
+    right: 540px;
+    transform: none;
+    max-width: none;
+  }
+}
+
 @media (max-width: 1180px) {
   #map-mode-bar {
-    max-width: calc(100vw - 520px);
+    top: auto;
+    bottom: calc(var(--dock-h) + 42px);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 28px);
+    flex-direction: column-reverse;
   }
   .map-mode-legend {
     font-size: 10px;
