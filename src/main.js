@@ -2306,5 +2306,11 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// 離線 file:// 雙擊開啟根目錄 index.html 時，「讀原著」改導向線上閱讀器
+const btnReadNovel = document.getElementById('btn-read-novel');
+if (btnReadNovel && window.location.protocol === 'file:') {
+  btnReadNovel.setAttribute('href', 'https:' + '//linenl092-sys.github.io/six-year-war-3d/novel/');
+}
+
 // 初始化顯示
 setMonth(0);

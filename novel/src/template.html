@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《白族戰爭》主線小說線上閱讀（第一・二部）</title>
+  <meta name="description" content="《白族戰爭》主線典藏線上閱讀版：收錄第一部《建國開戰與藍線》（42 段）與第二部《綠線與鐵壁》（30 段），共約 46 萬字，支援深色護眼、字級調整與進度記憶。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="《白族戰爭》主線小說線上閱讀（第一・二部）" />
+  <meta property="og:description" content="共和歷元年 ～ 第 5 年 1 月，全 11 幕 72 段約 46 萬字，免安裝點即讀。" />
+  <meta property="og:url" content="https://linenl092-sys.github.io/six-year-war-3d/novel/" />
+  <meta property="og:image" content="https://linenl092-sys.github.io/six-year-war-3d/preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="《白族戰爭》主線小說線上閱讀（第一・二部）" />
+  <meta name="twitter:description" content="共和歷元年 ～ 第 5 年 1 月，全 11 幕 72 段約 46 萬字，免安裝點即讀。" />
+  <meta name="twitter:image" content="https://linenl092-sys.github.io/six-year-war-3d/preview.png" />
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body data-font="serif" data-size="18" data-width="740">
+  <div id="read-progress" aria-hidden="true"></div>
+
+  <header id="reader-header">
+    <div class="hdr-left">
+      <a class="hdr-btn hdr-sandtable" href="../" title="返回《白族戰爭》2.5D 戰略沙盤">
+        <span class="ico">🗺</span><span class="lbl-full">返回沙盤</span><span class="lbl-short">沙盤</span>
+      </a>
+      <button id="btn-home" class="hdr-btn" type="button" title="回到書目總覽">書目</button>
+    </div>
+    <div id="hdr-title" class="hdr-title">《白族戰爭》主線典藏</div>
+    <div class="hdr-right">
+      <button id="btn-toc" class="hdr-btn" type="button" aria-expanded="false" aria-controls="toc-drawer" title="展開章節目錄">☰ <span class="lbl-full">目錄</span></button>
+      <button id="btn-settings" class="hdr-btn" type="button" aria-expanded="false" aria-controls="settings-popover" title="字體與主題設定">Aa</button>
+    </div>
+  </header>
+
+  <!-- 排版與主題浮動面板 -->
+  <div id="settings-popover" class="settings-popover hidden" role="dialog" aria-label="閱讀排版設定">
+    <div class="set-row">
+      <span class="set-label">閱讀主題</span>
+      <div class="set-group" data-pref="theme">
+        <button type="button" class="set-chip" data-value="dark">深色軍檔</button>
+        <button type="button" class="set-chip" data-value="sepia">羊皮紙</button>
+        <button type="button" class="set-chip" data-value="light">純白紙本</button>
+      </div>
+    </div>
+    <div class="set-row">
+      <span class="set-label">字體風格</span>
+      <div class="set-group" data-pref="font">
+        <button type="button" class="set-chip" data-value="serif">明體（推薦）</button>
+        <button type="button" class="set-chip" data-value="sans">黑體</button>
+      </div>
+    </div>
+    <div class="set-row">
+      <span class="set-label">字級大小</span>
+      <div class="set-group" data-pref="size">
+        <button type="button" class="set-chip" data-value="16">16</button>
+        <button type="button" class="set-chip" data-value="18">18</button>
+        <button type="button" class="set-chip" data-value="20">20</button>
+        <button type="button" class="set-chip" data-value="22">22</button>
+      </div>
+    </div>
+    <div class="set-row">
+      <span class="set-label">版面寬度</span>
+      <div class="set-group" data-pref="width">
+        <button type="button" class="set-chip" data-value="640">窄</button>
+        <button type="button" class="set-chip" data-value="740">適中</button>
+        <button type="button" class="set-chip" data-value="860">寬</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 側邊滑出目錄抽屜 -->
+  <div id="toc-backdrop" class="toc-backdrop hidden"></div>
+  <aside id="toc-drawer" class="toc-drawer" aria-hidden="true" aria-label="章節目錄">
+    <div class="toc-head">
+      <div>
+        <div class="toc-kicker">ARCHIVE INDEX</div>
+        <h2 class="toc-heading">主線章節目錄</h2>
+      </div>
+      <button id="btn-toc-close" class="toc-close" type="button" aria-label="關閉目錄">✕</button>
+    </div>
+    <div class="toc-tabs" role="tablist">
+      <button type="button" class="toc-tab active" data-book="part1" role="tab" aria-selected="true">第一部（42 段）</button>
+      <button type="button" class="toc-tab" data-book="part2" role="tab" aria-selected="false">第二部（30 段）</button>
+    </div>
+    <div class="toc-search-wrap">
+      <input id="toc-search" type="search" placeholder="搜尋章節標題或幕名…" aria-label="搜尋章節" />
+    </div>
+    <div id="toc-list" class="toc-list"></div>
+  </aside>
+
+  <main id="reader-main">
+    <!-- 錯誤提示（如 file:// CORS 受限） -->
+    <div id="reader-error" class="error-banner hidden" role="alert"></div>
+
+    <!-- 書目與封面首頁 -->
+    <section id="view-home" class="view-home">
+      <div class="hero-card">
+        <div class="hero-emblem">兩姑寺戰史檔案室 · MAINLINE ARCHIVE</div>
+        <h1 class="hero-title">《白族戰爭》主線典藏線上版</h1>
+        <p id="hero-subtitle" class="hero-subtitle">共和歷元年 ～ 第 5 年 1 月｜兩部共 11 幕 72 段・約 46 萬字</p>
+
+        <div id="resume-card" class="resume-card hidden">
+          <div class="resume-info">
+            <span class="resume-kicker">上次閱讀進度</span>
+            <strong id="resume-title" class="resume-title">—</strong>
+          </div>
+          <button id="btn-resume" class="cta-btn cta-gold" type="button">▶ 繼續閱讀</button>
+        </div>
+
+        <div class="hero-actions">
+          <button id="btn-start" class="cta-btn cta-primary" type="button">▶ 從第一部 第 1 段開始閱讀</button>
+          <a class="cta-btn cta-outline" href="../">🗺 開啟 2.5D 戰略沙盤</a>
+        </div>
+      </div>
+
+      <div id="books-grid" class="books-grid"></div>
+
+      <footer class="home-footer">
+        <p>支援鍵盤 <code>←</code> / <code>→</code> 切換章節・<code>Esc</code> 關閉選單・排版設定與閱讀進度自動儲存於本機瀏覽器。</p>
+      </footer>
+    </section>
+
+    <!-- 單章閱讀檢視 -->
+    <article id="view-chapter" class="view-chapter hidden">
+      <div class="chapter-header">
+        <div id="chapter-eyebrow" class="chapter-eyebrow">—</div>
+        <h1 id="chapter-title" class="chapter-title">載入中…</h1>
+        <div id="chapter-meta" class="chapter-meta">—</div>
+      </div>
+
+      <div id="chapter-body" class="chapter-body"></div>
+
+      <nav id="chapter-nav" class="chapter-nav" aria-label="章節切換">
+        <button id="btn-prev-ch" class="nav-btn" type="button">‹ 上一段</button>
+        <button id="btn-nav-toc" class="nav-btn nav-toc" type="button">☰ 目錄</button>
+        <button id="btn-next-ch" class="nav-btn nav-next" type="button">下一段 ›</button>
+      </nav>
+      <div id="chapter-special-cta" class="chapter-special-cta hidden"></div>
+    </article>
+  </main>
+
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>

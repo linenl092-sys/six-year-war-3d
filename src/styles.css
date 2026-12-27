@@ -257,11 +257,43 @@ body {
   color: var(--text-dim);
 }
 
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .brand-title {
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: #f8fafc;
+  white-space: nowrap;
+}
+
+.brand-novel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: #e6ca8a;
+  background: rgba(200, 164, 93, 0.14);
+  border: 1px solid rgba(200, 164, 93, 0.52);
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+
+.brand-novel-btn:hover {
+  background: rgba(200, 164, 93, 0.28);
+  border-color: #e6ca8a;
+  color: #fff6dc;
 }
 
 .brand-phase-row {
@@ -1810,6 +1842,10 @@ body {
   #hud-brand {
     width: 220px;
     padding: 9px 11px;
+  }
+  .brand-title-row {
+    flex-wrap: wrap;
+    gap: 4px;
   }
   #map-mode-bar {
     top: auto;

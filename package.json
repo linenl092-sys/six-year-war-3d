@@ -7,7 +7,9 @@
   "scripts": {
     "fetch-vendor": "node scripts/fetch-vendor.mjs",
     "sync-data": "node scripts/sync-data.mjs",
-    "build": "node scripts/build.mjs",
+    "sync-novel": "node scripts/sync-novel.mjs",
+    "build": "node scripts/build.mjs && node scripts/build-novel.mjs",
+    "build:novel": "node scripts/build-novel.mjs",
     "deploy": "cf deploy ./dist",
     "deploy:preview": "cf previews deploy ./dist"
   },
