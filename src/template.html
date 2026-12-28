@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>《白族戰爭》2.5D 軍事指揮室沙盤</title>
   <meta name="description" content="以 Three.js 打造的《白族戰爭》2.5D 互動戰略沙盤：含 0～72 月歷史戰史回放、《總署長的六年》模擬兵棋與《東大陸輕戰棋》三大模式，免安裝瀏覽器即開即玩。" />
   <meta property="og:type" content="website" />
@@ -28,29 +28,34 @@
     <div class="brand-top">
       <span class="brand-dot" id="phase-dot"></span>
       <span class="brand-kicker">TACTICAL COMMAND ROOM · 1000×620</span>
+      <h1 class="brand-title mobile-inline-title">白族戰爭・戰略沙盤</h1>
+      <span id="brand-mini-dead" class="brand-mini-dead mono mobile-only">死難 0</span>
+      <button id="btn-brand-expand" class="brand-expand-btn mobile-only" type="button" aria-expanded="false" aria-label="展開戰況數據與書目">▾</button>
     </div>
-    <h1 class="brand-title">白族戰爭・戰略沙盤</h1>
+    <h1 class="brand-title desktop-block-title">白族戰爭・戰略沙盤</h1>
     <div class="brand-phase-row">
       <span id="phase-badge" class="phase-badge">戰前態勢</span>
       <span id="month-badge" class="mono muted">第 0 年（戰前）</span>
     </div>
-    <div class="kpi-grid">
-      <div class="kpi-item">
-        <span class="kpi-label">累計死難估算</span>
-        <span id="kpi-dead" class="kpi-value mono">0</span>
+    <div class="brand-collapsible">
+      <div class="kpi-grid">
+        <div class="kpi-item">
+          <span class="kpi-label">累計死難估算</span>
+          <span id="kpi-dead" class="kpi-value mono">0</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">佔領國家</span>
+          <span id="kpi-occupied" class="kpi-value mono">0 / 15</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">活躍戰役</span>
+          <span id="kpi-battles" class="kpi-value mono">0</span>
+        </div>
       </div>
-      <div class="kpi-item">
-        <span class="kpi-label">佔領國家</span>
-        <span id="kpi-occupied" class="kpi-value mono">0 / 15</span>
+      <div class="brand-links">
+        <a id="btn-read-novel" class="brand-link-btn" href="./novel/" target="_blank" rel="noopener" title="線上閱讀《白族戰爭》主線第一・二部原著小說">📖 閱讀原著</a>
+        <a id="btn-open-codex" class="brand-link-btn brand-link-codex" href="./codex/" target="_blank" rel="noopener" title="查閱《白族戰爭》世界觀設定集與戰史圖鑑">📚 設定集</a>
       </div>
-      <div class="kpi-item">
-        <span class="kpi-label">活躍戰役</span>
-        <span id="kpi-battles" class="kpi-value mono">0</span>
-      </div>
-    </div>
-    <div class="brand-links">
-      <a id="btn-read-novel" class="brand-link-btn" href="./novel/" target="_blank" rel="noopener" title="線上閱讀《白族戰爭》主線第一・二部原著小說">📖 閱讀原著</a>
-      <a id="btn-open-codex" class="brand-link-btn brand-link-codex" href="./codex/" target="_blank" rel="noopener" title="查閱《白族戰爭》世界觀設定集與戰史圖鑑">📚 設定集</a>
     </div>
   </header>
 
@@ -77,9 +82,17 @@
     </div>
 
     <div id="layers-panel" class="panel">
-      <div class="panel-sec-title">沙盤圖層</div>
+      <div class="layers-sheet-head">
+        <div class="sheet-handle mobile-only" aria-hidden="true"></div>
+        <div class="layers-head-row">
+          <div class="panel-sec-title">沙盤圖層</div>
+          <button id="btn-layers-close" class="drawer-close mobile-only" type="button" aria-label="關閉圖層面板">✕</button>
+        </div>
+      </div>
       <div class="layer-list">
         <label class="layer-toggle"><input type="checkbox" id="chk-territories" checked /><span class="swatch sw-plate"></span><span>領土板塊與戰線</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-terrain" checked /><span class="swatch sw-terrain"></span><span>高原／山脈地貌</span></label>
+        <label class="layer-toggle"><input type="checkbox" id="chk-water" checked /><span class="swatch sw-water"></span><span>海峽水波著色器</span></label>
         <label class="layer-toggle"><input type="checkbox" id="chk-railways" checked /><span class="swatch sw-rail"></span><span>戰略鐵路與斷點</span></label>
         <label class="layer-toggle"><input type="checkbox" id="chk-arrows" checked /><span class="swatch sw-arrow"></span><span>攻勢弧線</span></label>
         <label class="layer-toggle"><input type="checkbox" id="chk-cities" checked /><span class="swatch sw-city"></span><span>重點城市</span></label>
@@ -138,6 +151,7 @@
   <!-- 右側滑出獨立情報面板 -->
   <section id="intel-drawer" class="panel" aria-live="polite" aria-hidden="true">
     <div class="drawer-header">
+      <div class="sheet-handle mobile-only" aria-hidden="true"></div>
       <div class="drawer-tag-row">
         <span id="drawer-kind" class="drawer-kind">情報檔案</span>
         <button id="drawer-close" class="drawer-close" type="button" aria-label="關閉情報面板">✕</button>
@@ -156,6 +170,8 @@
         <button id="btn-play" class="ctrl-btn play-btn" type="button" title="播放／暫停 (Space)">▶ 播放</button>
         <button id="btn-next" class="ctrl-btn small" type="button" title="下個月 (→)">›</button>
         <button id="btn-speed" class="ctrl-btn small mono" type="button" title="切換播放倍速">1×</button>
+        <button id="btn-story-tour" class="ctrl-btn small tour-btn" type="button" title="劇院自動運鏡導覽 (C)">🎬 導覽</button>
+        <button id="btn-timelapse" class="ctrl-btn small rec-btn" type="button" title="匯出 0–72 月戰史縮時影片 (V)">⏺ 錄影</button>
       </div>
 
       <div class="slider-zone">
@@ -203,10 +219,98 @@
   <!-- 《東大陸輕戰棋》v4.0 專屬 HUD 掛載層 -->
   <div id="wargame-root" class="wargame-root hidden" aria-hidden="true"></div>
 
+  <!-- 劇院自動運鏡導覽（Story Tour）字幕控制卡 -->
+  <section id="story-tour-bar" class="panel hidden" aria-live="polite" aria-label="劇院自動運鏡導覽">
+    <div class="tour-head">
+      <div class="tour-meta">
+        <span id="tour-badge" class="tour-badge">序章</span>
+        <span id="tour-month" class="mono muted">第 0 年（戰前）</span>
+        <div id="tour-dots" class="tour-dots" aria-label="導覽章節進度"></div>
+      </div>
+      <div class="tour-actions">
+        <button id="btn-tour-prev" class="ctrl-btn small" type="button" title="上一章 (←)">‹</button>
+        <button id="btn-tour-pause" class="ctrl-btn small" type="button" title="暫停／繼續 (Space)">❚❚ 暫停</button>
+        <button id="btn-tour-next" class="ctrl-btn small" type="button" title="下一章 (→)">›</button>
+        <button id="btn-tour-resume-cam" class="ctrl-btn small tour-resume-btn hidden" type="button" title="重新鎖定自動運鏡">🎯 恢復運鏡</button>
+        <button id="btn-tour-exit" class="ctrl-btn small" type="button" title="退出導覽 (Esc)">✕ 退出</button>
+      </div>
+    </div>
+    <div id="tour-title" class="tour-title">—</div>
+    <p id="tour-caption" class="tour-caption">—</p>
+    <div class="tour-progress-track" aria-hidden="true">
+      <div id="tour-progress-fill" class="tour-progress-fill"></div>
+    </div>
+  </section>
+
+  <!-- 0–72 月戰史縮時錄影設定彈窗 -->
+  <div id="timelapse-modal" class="guide-modal-layer hidden" role="dialog" aria-modal="true" aria-label="匯出戰史縮時影片">
+    <section class="panel tl-modal">
+      <header class="tl-head">
+        <div>
+          <div class="tl-kicker mono">OFFLINE WEBM COMPOSITOR · 30 FPS</div>
+          <h2 class="tl-title">匯出 0–72 月戰史縮時影片</h2>
+        </div>
+        <button id="btn-tl-close" class="guide-close" type="button" aria-label="關閉錄影視窗">✕</button>
+      </header>
+      <div class="tl-grid">
+        <div class="tl-field">
+          <label class="tl-label">輸出解析度</label>
+          <div class="tl-seg" data-tl-group="resolution">
+            <button type="button" class="tl-chip active" data-tl-val="720p">720p（推薦）</button>
+            <button type="button" class="tl-chip" data-tl-val="1080p">1080p 高清</button>
+          </div>
+        </div>
+        <div class="tl-field">
+          <label class="tl-label">正片片長（0→72 月）</label>
+          <div class="tl-seg" data-tl-group="durationSec">
+            <button type="button" class="tl-chip" data-tl-val="15">15 秒</button>
+            <button type="button" class="tl-chip active" data-tl-val="24">24 秒</button>
+            <button type="button" class="tl-chip" data-tl-val="36">36 秒</button>
+          </div>
+        </div>
+        <div class="tl-field">
+          <label class="tl-label">鏡頭運鏡模式</label>
+          <div class="tl-seg wrap" data-tl-group="cameraMode">
+            <button type="button" class="tl-chip active" data-tl-val="cinematic">動態紀錄片運鏡</button>
+            <button type="button" class="tl-chip" data-tl-val="overview">標準全景</button>
+            <button type="button" class="tl-chip" data-tl-val="topdown">正俯視軍圖</button>
+            <button type="button" class="tl-chip" data-tl-val="current">維持目前視角</button>
+          </div>
+        </div>
+        <div class="tl-checks">
+          <label class="layer-toggle"><input type="checkbox" id="chk-tl-labels" checked /><span>疊加國家與防重疊兵力標籤（含引線）</span></label>
+          <label class="layer-toggle"><input type="checkbox" id="chk-tl-captions" checked /><span>疊加紀錄片標題、數據與三階段進度條</span></label>
+          <label class="layer-toggle"><input type="checkbox" id="chk-tl-popdots" /><span>同步開啟 3D 紫點人口（1 點 = 10 萬人）</span></label>
+        </div>
+        <div id="tl-error" class="tl-error hidden"></div>
+      </div>
+      <footer class="tl-foot">
+        <span class="tl-note">純前端離線合成下載 .webm，過程請保持此分頁在前景。</span>
+        <div class="tl-foot-btns">
+          <button id="btn-tl-cancel" class="ctrl-btn small" type="button">取消</button>
+          <button id="btn-tl-start" class="ctrl-btn rec-start-btn" type="button">● 開始錄製匯出</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <!-- 錄影進行中懸浮狀態膠囊（DOM 層不會被錄進影片） -->
+  <div id="timelapse-status-pill" class="panel hidden" role="status" aria-live="polite">
+    <span class="rec-dot"></span>
+    <span id="tl-status-text" class="mono">錄製中 0% · 戰前</span>
+    <button id="btn-tl-abort" class="ctrl-btn small" type="button">取消</button>
+  </div>
+
+  <!-- 行動端底部抽屜暗幕遮罩 -->
+  <div id="mobile-sheet-backdrop" class="mobile-sheet-backdrop hidden" aria-hidden="true"></div>
+
+  <!-- 錄影完成／一般訊息提示條 -->
+  <div id="sandbox-toast" class="sandbox-toast hidden" role="status" aria-live="polite"></div>
+
   <!-- 懸停提示框 -->
   <div id="hover-tooltip" class="tooltip hidden" role="tooltip"></div>
 
-  <div class="controls-hint">左鍵旋轉・滾輪縮放・右鍵平移・G 總署長模式・W 東大陸戰棋・1-4 濾鏡・M 測距・Space 播放・R 重置・T 俯視</div>
+  <div class="controls-hint">左鍵旋轉・滾輪縮放・右鍵平移・G 總署長・W 戰棋・1-4 濾鏡・C 導覽・V 錄影・M 測距・Space 播放・R 重置・T 俯視</div>
 
   <script>/*__INLINE_JS__*/</script>
 </body>

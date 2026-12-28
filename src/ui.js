@@ -30,6 +30,7 @@ import {
 } from './state.js';
 import { getPopDotCountsAtMonth } from './popDots.js';
 import { MODE_GUIDES, markGuideSeen } from './guideData.js';
+import { LabelLayoutSolver } from './labelLayout.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -116,12 +117,24 @@ export class WarUI {
     this.labelTransforms = new Map();
     this.troopEls = new Map();
     this._troopSeen = new Set();
+    this.labelLayout = new LabelLayoutSolver();
+    this.lastResolvedTroops = [];
+    this.lastResolvedLabels = [];
+    this.leaderPool = [];
+    this.leaderSvg = null;
     this.activeDrawer = null;
     this.guideOpen = false;
     this._lastPopAlive = -1;
     this._lastPopDead = -1;
 
     this.el = {
+      hudBrand: document.getElementById('hud-brand'),
+      hudControls: document.getElementById('hud-controls'),
+      viewButtons: document.querySelector('#hud-controls .view-buttons'),
+      brandMiniDead: document.getElementById('brand-mini-dead'),
+      btnBrandExpand: document.getElementById('btn-brand-expand'),
+      btnLayersClose: document.getElementById('btn-layers-close'),
+      mobileBackdrop: document.getElementById('mobile-sheet-backdrop'),
       labelsLayer: document.getElementById('labels-layer'),
       troopsLayer: document.getElementById('troops-layer'),
       phaseDot: document.getElementById('phase-dot'),
@@ -178,29 +191,60 @@ export class WarUI {
     if (this.el.measureScale) {
       this.el.measureScale.textContent = `1 單位 ≈ ${KM_PER_SVG_UNIT.toFixed(2)} km`;
     }
+    if (window.innerWidth <= 900) {
+      this.setLayersPanelVisible(false);
+    }
     this.updateMonth(0);
   }
 
   initDockObserver() {
     this.syncDockMetrics();
-    window.addEventListener('resize', () => this.syncDockMetrics());
-    if (typeof ResizeObserver !== 'undefined' && this.el.timelineDock) {
+    window.addEventListener('resize', () => {
+      this.syncDockMetrics();
+      this.syncMobileBackdrop();
+    });
+    if (typeof ResizeObserver !== 'undefined') {
       this.dockObserver = new ResizeObserver(() => this.syncDockMetrics());
-      this.dockObserver.observe(this.el.timelineDock);
+      if (this.el.timelineDock) this.dockObserver.observe(this.el.timelineDock);
+      if (this.el.hudBrand) this.dockObserver.observe(this.el.hudBrand);
+      if (this.el.viewButtons) this.dockObserver.observe(this.el.viewButtons);
     }
   }
 
   syncDockMetrics() {
-    if (!this.el.timelineDock) return;
-    const h = this.el.timelineDock.getBoundingClientRect().height;
-    if (h > 0) {
-      document.documentElement.style.setProperty('--dock-h', `${Math.ceil(h)}px`);
+    if (this.el.timelineDock) {
+      const h = this.el.timelineDock.getBoundingClientRect().height;
+      if (h > 0) {
+        document.documentElement.style.setProperty('--dock-h', `${Math.ceil(h)}px`);
+      }
     }
+    if (this.el.hudBrand) {
+      const bh = this.el.hudBrand.getBoundingClientRect().height;
+      if (bh > 0) {
+        document.documentElement.style.setProperty('--brand-h', `${Math.ceil(bh)}px`);
+      }
+    }
+    if (this.el.viewButtons) {
+      const ch = this.el.viewButtons.getBoundingClientRect().height;
+      if (ch > 0) {
+        document.documentElement.style.setProperty('--controls-h', `${Math.ceil(ch)}px`);
+      }
+    }
+  }
+
+  syncMobileBackdrop() {
+    if (!this.el.mobileBackdrop) return;
+    const isMobile = window.innerWidth <= 900;
+    const layersOpen = this.el.layersPanel && !this.el.layersPanel.classList.contains('hidden');
+    const drawerOpen = this.el.drawer && this.el.drawer.classList.contains('open');
+    this.el.mobileBackdrop.classList.toggle('hidden', !(isMobile && (layersOpen || drawerOpen)));
   }
 
   setLayersPanelVisible(visible) {
     this.el.layersPanel.classList.toggle('hidden', !visible);
     this.el.btnToggleLayers.classList.toggle('active', visible);
+    document.body.classList.toggle('mobile-layers-open', Boolean(visible));
+    this.syncMobileBackdrop();
   }
 
   buildBattleTicks() {
@@ -253,8 +297,40 @@ export class WarUI {
     });
     this.el.btnToggleLayers.classList.add('active');
 
+    this.el.btnLayersClose?.addEventListener('click', () => {
+      this.setLayersPanelVisible(false);
+    });
+
+    this.el.mobileBackdrop?.addEventListener('click', () => {
+      this.setLayersPanelVisible(false);
+      if (this.el.drawer.classList.contains('open')) {
+        this.closeDrawer();
+        this.handlers.onDrawerClose?.();
+      }
+    });
+
+    const toggleBrandExpand = () => {
+      if (!this.el.hudBrand || window.innerWidth > 900) return;
+      const expanded = this.el.hudBrand.classList.toggle('brand-expanded');
+      if (this.el.btnBrandExpand) {
+        this.el.btnBrandExpand.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        this.el.btnBrandExpand.textContent = expanded ? '▴' : '▾';
+      }
+      this.syncDockMetrics();
+    };
+    this.el.btnBrandExpand?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleBrandExpand();
+    });
+    this.el.hudBrand?.querySelector('.brand-top')?.addEventListener('click', (e) => {
+      if (e.target.closest('button,a')) return;
+      toggleBrandExpand();
+    });
+
     const layerMap = {
       'chk-territories': 'territories',
+      'chk-terrain': 'terrain',
+      'chk-water': 'water',
       'chk-railways': 'railways',
       'chk-arrows': 'arrows',
       'chk-cities': 'cities',
@@ -329,6 +405,7 @@ export class WarUI {
   setMeasureMode(active) {
     this.el.btnMeasure?.classList.toggle('active', Boolean(active));
     this.el.measureHud?.classList.toggle('hidden', !active);
+    document.body.classList.toggle('measure-mode-active', Boolean(active));
   }
 
   updateMeasureHUD(state) {
@@ -499,6 +576,9 @@ export class WarUI {
 
     this.el.monthBadge.textContent = formatMonthLabel(m);
     this.el.kpiDead.textContent = fmtNum(stats.cumulativeDead);
+    if (this.el.brandMiniDead) {
+      this.el.brandMiniDead.textContent = `死難 ${fmtNum(stats.cumulativeDead)}`;
+    }
     this.el.kpiOccupied.textContent = `${stats.occupiedCount} / 15`;
     this.el.kpiBattles.textContent = String(stats.activeBattles.length);
     this.updatePopDotsStatus(m);
@@ -596,9 +676,106 @@ export class WarUI {
     }
   }
 
+  setLayerCheckbox(key, checked) {
+    const idMap = {
+      territories: 'chk-territories',
+      terrain: 'chk-terrain',
+      water: 'chk-water',
+      railways: 'chk-railways',
+      arrows: 'chk-arrows',
+      cities: 'chk-cities',
+      battles: 'chk-battles',
+      resources: 'chk-resources',
+      minorBattles: 'chk-minor-battles',
+      labels: 'chk-labels',
+      troops: 'chk-troops',
+      bars: 'chk-bars',
+      popDots: 'chk-popdots'
+    };
+    const elId = idMap[key];
+    if (!elId) return;
+    const chk = document.getElementById(elId);
+    if (chk) chk.checked = Boolean(checked);
+    if (key === 'bars') {
+      this.el.barModeWrap?.classList.toggle('hidden', !checked);
+    } else if (key === 'popDots') {
+      this.el.popDotsWrap?.classList.toggle('hidden', !checked);
+      if (checked) this.updatePopDotsStatus(this.currentMonth);
+    }
+  }
+
+  _ensureLeaderSvg() {
+    if (this.leaderSvg || !this.el.troopsLayer) return this.leaderSvg;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'troop-leaders-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    this.el.troopsLayer.appendChild(svg);
+    this.leaderSvg = svg;
+    return svg;
+  }
+
+  _syncLeaderLines(resolved) {
+    const svg = this._ensureLeaderSvg();
+    if (!svg) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    let used = 0;
+
+    for (let i = 0; i < resolved.length; i++) {
+      const lbl = resolved[i];
+      if ((lbl.leaderDist || 0) <= 16) continue;
+
+      let pair = this.leaderPool[used];
+      if (!pair) {
+        const line = document.createElementNS(ns, 'line');
+        line.setAttribute('class', 'troop-leader-line');
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('class', 'troop-leader-dot');
+        dot.setAttribute('r', '2.4');
+        svg.appendChild(line);
+        svg.appendChild(dot);
+        pair = { line, dot };
+        this.leaderPool.push(pair);
+      }
+
+      const strokeCol = lbl.faction === 'republic'
+        ? '#fca5a5'
+        : lbl.faction === 'empire'
+          ? '#c4b5fd'
+          : '#7dd3fc';
+      const op = Math.max(0.25, (lbl.opacity ?? 1) * 0.72).toFixed(2);
+
+      pair.line.setAttribute('x1', lbl.origX.toFixed(1));
+      pair.line.setAttribute('y1', lbl.origY.toFixed(1));
+      pair.line.setAttribute('x2', lbl.x.toFixed(1));
+      pair.line.setAttribute('y2', lbl.y.toFixed(1));
+      pair.line.setAttribute('stroke', strokeCol);
+      pair.line.setAttribute('stroke-opacity', op);
+      pair.line.style.display = 'inline';
+
+      pair.dot.setAttribute('cx', lbl.origX.toFixed(1));
+      pair.dot.setAttribute('cy', lbl.origY.toFixed(1));
+      pair.dot.setAttribute('fill', strokeCol);
+      pair.dot.setAttribute('fill-opacity', op);
+      pair.dot.style.display = 'inline';
+
+      used++;
+    }
+
+    for (let i = used; i < this.leaderPool.length; i++) {
+      this.leaderPool[i].line.style.display = 'none';
+      this.leaderPool[i].dot.style.display = 'none';
+    }
+  }
+
   syncLabels(projected) {
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 720;
+    const resolved = this.labelLayout.resolveCountryLabels(projected, this.lastResolvedTroops, w, h);
+    this.lastResolvedLabels = resolved;
+
     const seen = new Set();
-    for (const lbl of projected) {
+    for (const lbl of resolved) {
       seen.add(lbl.id);
       let el = this.labelEls.get(lbl.id);
       if (!el) {
@@ -623,16 +800,24 @@ export class WarUI {
     }
   }
 
-  syncTroopLabels(projected) {
+  syncTroopLabels(projected, cameraDist = 86) {
     const layer = this.el.troopsLayer;
     if (!layer) return;
+
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 720;
+    const resolved = projected && projected.length > 0
+      ? this.labelLayout.resolveTroopLabels(projected, w, h, cameraDist)
+      : this.labelLayout.resolveTroopLabels([], w, h, cameraDist);
+    this.lastResolvedTroops = resolved;
+    this._syncLeaderLines(resolved);
 
     const seen = this._troopSeen;
     seen.clear();
 
-    if (projected && projected.length > 0) {
-      for (let i = 0; i < projected.length; i++) {
-        const lbl = projected[i];
+    if (resolved.length > 0) {
+      for (let i = 0; i < resolved.length; i++) {
+        const lbl = resolved[i];
         seen.add(lbl.id);
 
         let entry = this.troopEls.get(lbl.id);
@@ -668,9 +853,10 @@ export class WarUI {
           entry.cls = nextCls;
         }
 
-        if (entry.text !== lbl.text) {
-          entry.numEl.textContent = lbl.text;
-          entry.text = lbl.text;
+        const nextText = lbl.displayText || lbl.text;
+        if (entry.text !== nextText) {
+          entry.numEl.textContent = nextText;
+          entry.text = nextText;
         }
 
         const nextSub = lbl.subText || '';
@@ -680,7 +866,8 @@ export class WarUI {
           entry.subText = nextSub;
         }
 
-        const nextTransform = `translate3d(${lbl.x.toFixed(1)}px, ${lbl.y.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${lbl.angleDeg.toFixed(1)}deg)`;
+        const sc = lbl.scale || 1;
+        const nextTransform = `translate3d(${lbl.x.toFixed(1)}px, ${lbl.y.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${lbl.angleDeg.toFixed(1)}deg) scale(${sc.toFixed(2)})`;
         if (entry.transform !== nextTransform) {
           entry.root.style.transform = nextTransform;
           entry.transform = nextTransform;
@@ -1293,12 +1480,14 @@ export class WarUI {
     this.setLayersPanelVisible(false);
     this.el.drawer.classList.add('open');
     this.el.drawer.setAttribute('aria-hidden', 'false');
+    this.syncMobileBackdrop();
   }
 
   closeDrawer() {
     this.activeDrawer = null;
     this.el.drawer.classList.remove('open');
     this.el.drawer.setAttribute('aria-hidden', 'true');
+    this.syncMobileBackdrop();
   }
 
   initGuideUi() {

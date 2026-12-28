@@ -102,6 +102,8 @@ import {
 import { POP_DOTS } from './popDots.js';
 import { findContainingPlateKey } from './state.js';
 import { getActiveTroopLabelsAtMonth } from './troopStrength.js';
+import { buildTerrainReliefClusters, getTerrainPlateBonus } from './terrainRelief.js';
+import { createWaterShaderLayer } from './waterShader.js';
 
 // 預快取顏色常量，避免在 setMonth / animateScene 迴圈中重複分配
 const BASE_SLATE = new Color('#131b2c');
@@ -423,6 +425,8 @@ export class WarSandtableScene {
     this.mapMode = 'political'; // 'political' | 'factions' | 'ethnic' | 'casualty'
     this.layers = {
       territories: true,
+      terrain: true,
+      water: true,
       arrows: true,
       cities: true,
       battles: true,
@@ -499,11 +503,17 @@ export class WarSandtableScene {
     this._wgEdgeKey = '';
 
     this.cameraAnim = null;
+    this.tourDrift = null;
+    this.waterLayer = null;
+    this.terrainRelief = null;
+    this.terrainGroup = null;
     this.isOrbitDragging = false;
     this.pointerDownPos = null;
     this.pointerDownMoved = false;
     this.rightDownPos = null;
     this.rightDownMoved = false;
+    this.activePointers = new Set();
+    this.wasMultiTouch = false;
     this.raycaster = new Raycaster();
     this.pointerNdc = new Vector2(-10, -10);
     // 預配暫存向量，避免每幀分配
@@ -525,8 +535,10 @@ export class WarSandtableScene {
     this.initRenderer();
     this.initLights();
     this.initBoardAndGrid();
+    this.initWaterShader();
     this.initOccupationOverlay();
     this.initTerritories();
+    this.initTerrainRelief();
     this.initFrontlines();
     this.initRailways();
     this.initDemonZones();
@@ -552,9 +564,10 @@ export class WarSandtableScene {
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    const initPose = this.getResponsiveDefaultPose(w, h);
 
-    this.camera = new PerspectiveCamera(40, w / h, 0.5, 420);
-    this.camera.position.copy(DEFAULT_CAMERA_POS);
+    this.camera = new PerspectiveCamera(initPose.fov, w / h, 0.5, 480);
+    this.camera.position.copy(initPose.pos);
 
     this.renderer = new WebGLRenderer({
       antialias: true,
@@ -574,6 +587,7 @@ export class WarSandtableScene {
 
     this.boardGroup = new Group();
     this.territoryGroup = new Group();
+    this.terrainGroup = new Group();
     this.frontlineGroup = new Group();
     this.railwaysGroup = new Group();
     this.demonZonesGroup = new Group();
@@ -617,6 +631,7 @@ export class WarSandtableScene {
 
     this.scene.add(this.boardGroup);
     this.scene.add(this.territoryGroup);
+    this.scene.add(this.terrainGroup);
     this.scene.add(this.frontlineGroup);
     this.scene.add(this.railwaysGroup);
     this.scene.add(this.demonZonesGroup);
@@ -775,6 +790,34 @@ export class WarSandtableScene {
     floorGlow.rotation.x = -Math.PI / 2;
     floorGlow.position.y = -2.2;
     this.boardGroup.add(floorGlow);
+  }
+
+  initWaterShader() {
+    try {
+      this.waterLayer = createWaterShaderLayer(NATION_POLYGONS);
+      this.waterLayer.setVisible(this.layers.water);
+      this.boardGroup.add(this.waterLayer.mesh);
+    } catch (err) {
+      console.warn('[waterShader] 初始化失敗，回退純底板海面：', err);
+      this.waterLayer = null;
+    }
+  }
+
+  initTerrainRelief() {
+    try {
+      this.terrainRelief = buildTerrainReliefClusters(
+        NATION_POLYGONS,
+        CITIES_DATA,
+        PARSED_RAILWAYS,
+        PARSED_RESOURCES,
+        PARSED_BATTLES
+      );
+      this.terrainGroup.add(this.terrainRelief.group);
+      this.terrainGroup.visible = this.layers.terrain;
+    } catch (err) {
+      console.warn('[terrainRelief] 初始化失敗，略過微縮山脈：', err);
+      this.terrainRelief = null;
+    }
   }
 
   initOccupationOverlay() {
@@ -2469,6 +2512,9 @@ export class WarSandtableScene {
 
   initControls() {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const aspect = w / Math.max(h, 1);
     this.controls.target.copy(DEFAULT_TARGET);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.075;
@@ -2479,7 +2525,7 @@ export class WarSandtableScene {
     this.controls.minPolarAngle = 0.02;
     this.controls.maxPolarAngle = Math.PI * 0.44;
     this.controls.minDistance = 20;
-    this.controls.maxDistance = 155;
+    this.controls.maxDistance = aspect < 1.0 ? 235 : 155;
     this.controls.mouseButtons = {
       LEFT: MOUSE.ROTATE,
       MIDDLE: MOUSE.DOLLY,
@@ -2493,7 +2539,9 @@ export class WarSandtableScene {
 
     this.controls.addEventListener('start', () => {
       this.cameraAnim = null;
+      this.tourDrift = null;
       this.isOrbitDragging = true;
+      this.callbacks.onUserCameraControl?.();
       if (this.hovered) {
         this.hovered = null;
         this.callbacks.onHover?.(null, 0, 0);
@@ -2513,8 +2561,14 @@ export class WarSandtableScene {
       if (this.disposed) return;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
-      this.camera.aspect = w / h;
+      const aspect = w / Math.max(h, 1);
+      const pose = this.getResponsiveDefaultPose(w, h);
+      this.camera.fov = pose.fov;
+      this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
+      if (this.controls) {
+        this.controls.maxDistance = aspect < 1.0 ? 235 : 155;
+      }
       this.renderer.setSize(w, h);
       if (this.popDotsMat) {
         this.popDotsMat.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
@@ -2533,11 +2587,12 @@ export class WarSandtableScene {
       }
 
       if (this.pointerDownPos) {
+        const moveThresh = e.pointerType === 'touch' ? 14 : 6;
         const d = Math.hypot(
           e.clientX - this.pointerDownPos.x,
           e.clientY - this.pointerDownPos.y
         );
-        if (d > 6) this.pointerDownMoved = true;
+        if (d > moveThresh) this.pointerDownMoved = true;
       }
 
       if (this.rightDownPos) {
@@ -2546,6 +2601,15 @@ export class WarSandtableScene {
           e.clientY - this.rightDownPos.y
         );
         if (dr > 6) this.rightDownMoved = true;
+      }
+
+      // 觸控滑動不觸發懸停 Tooltip，避免浮動提示框卡死在手指點擊處
+      if (e.pointerType === 'touch') {
+        if (this.hovered) {
+          this.hovered = null;
+          this.callbacks.onHover?.(null, 0, 0);
+        }
+        return;
       }
 
       // 拖曳旋轉或平移視角時暫停 Raycasting 避免掉幀
@@ -2587,7 +2651,13 @@ export class WarSandtableScene {
 
     this.onPointerDown = (e) => {
       if (e.target !== dom) return;
-      if (e.button === 0) {
+      this.activePointers.add(e.pointerId);
+      if (this.activePointers.size > 1) {
+        this.wasMultiTouch = true;
+        this.pointerDownPos = null;
+        return;
+      }
+      if (e.button === 0 || e.pointerType === 'touch') {
         this.pointerDownPos = { x: e.clientX, y: e.clientY };
         this.pointerDownMoved = false;
       } else if (e.button === 2) {
@@ -2596,7 +2666,21 @@ export class WarSandtableScene {
       }
     };
 
+    this.onPointerCancel = (e) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size === 0) {
+        this.wasMultiTouch = false;
+      }
+      this.pointerDownPos = null;
+      this.rightDownPos = null;
+    };
+
     this.onPointerUp = (e) => {
+      this.activePointers.delete(e.pointerId);
+      const multiTouchGesture = this.wasMultiTouch;
+      if (this.activePointers.size === 0) {
+        this.wasMultiTouch = false;
+      }
       if (e.target !== dom) {
         this.pointerDownPos = null;
         this.rightDownPos = null;
@@ -2611,7 +2695,12 @@ export class WarSandtableScene {
         return;
       }
 
-      const wasClick = e.button === 0 && this.pointerDownPos && !this.pointerDownMoved;
+      if (multiTouchGesture) {
+        this.pointerDownPos = null;
+        return;
+      }
+
+      const wasClick = (e.button === 0 || e.pointerType === 'touch') && this.pointerDownPos && !this.pointerDownMoved;
       this.pointerDownPos = null;
       if (!wasClick) return;
 
@@ -2668,6 +2757,7 @@ export class WarSandtableScene {
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointerup', this.onPointerUp);
+    dom.addEventListener('pointercancel', this.onPointerCancel);
     dom.addEventListener('pointerleave', this.onPointerLeave);
   }
 
@@ -2982,7 +3072,7 @@ export class WarSandtableScene {
       const st = getPlateStatusAtMonth(plate.nationId, plate.pathIndex, this.month);
       plate.status = st.status;
       plate.statusLabel = st.label;
-      plate.targetHeight = st.targetHeight;
+      plate.targetHeight = st.targetHeight + getTerrainPlateBonus(plate.nationId, this.layers.terrain);
 
       if (plate.overlayMesh) {
         plate.overlayMesh.visible = showOverlay;
@@ -3464,6 +3554,8 @@ export class WarSandtableScene {
   setLayers(nextLayers) {
     this.layers = { ...this.layers, ...nextLayers };
     this.territoryGroup.visible = this.layers.territories;
+    if (this.terrainGroup) this.terrainGroup.visible = this.layers.terrain && this.layers.territories;
+    if (this.waterLayer) this.waterLayer.setVisible(this.layers.water);
     this.frontlineGroup.visible = this.layers.territories;
     this.railwaysGroup.visible = this.layers.railways;
     this.demonZonesGroup.visible = this.layers.territories && this.mapMode === 'ethnic';
@@ -3474,6 +3566,7 @@ export class WarSandtableScene {
     this.minorBattlesGroup.visible = this.layers.minorBattles;
     this.barsGroup.visible = this.layers.bars;
     this.popDotsGroup.visible = this.layers.popDots;
+    if ('terrain' in nextLayers) this.updatePlateVisuals();
     if (this.layers.bars) this.updateBarTargets();
     if (this.layers.popDots) {
       this._popDotsHeightsDirty = true;
@@ -3491,12 +3584,56 @@ export class WarSandtableScene {
     this.selected = sel;
   }
 
+  getResponsiveDefaultPose(w, h) {
+    const vw = w || this.container.clientWidth || window.innerWidth;
+    const vh = h || this.container.clientHeight || window.innerHeight;
+    const aspect = vw / Math.max(vh, 1);
+    if (aspect >= 1.15) {
+      return {
+        fov: 40,
+        pos: DEFAULT_CAMERA_POS.clone(),
+        target: DEFAULT_TARGET.clone()
+      };
+    }
+    const t = Math.max(0, Math.min(1, (1.15 - aspect) / 0.65));
+    const fov = 40 + t * 14;
+    const distScale = Math.min(1.52, Math.max(1.0, 1.15 / Math.max(aspect, 0.52)));
+    const target = DEFAULT_TARGET.clone();
+    const offset = DEFAULT_CAMERA_POS.clone().sub(target).multiplyScalar(distScale);
+    return {
+      fov,
+      pos: target.clone().add(offset),
+      target
+    };
+  }
+
+  getResponsiveTopDownPose(w, h) {
+    const vw = w || this.container.clientWidth || window.innerWidth;
+    const vh = h || this.container.clientHeight || window.innerHeight;
+    const aspect = vw / Math.max(vh, 1);
+    if (aspect >= 1.15) {
+      return {
+        pos: TOPDOWN_CAMERA_POS.clone(),
+        target: TOPDOWN_TARGET.clone()
+      };
+    }
+    const distScale = Math.min(1.65, Math.max(1.0, 1.15 / Math.max(aspect, 0.5)));
+    const target = TOPDOWN_TARGET.clone();
+    const offset = TOPDOWN_CAMERA_POS.clone().sub(target).multiplyScalar(distScale);
+    return {
+      pos: target.clone().add(offset),
+      target
+    };
+  }
+
   resetView() {
-    this.animateCameraTo(DEFAULT_CAMERA_POS, DEFAULT_TARGET, 620);
+    const pose = this.getResponsiveDefaultPose();
+    this.animateCameraTo(pose.pos, pose.target, 620);
   }
 
   topDownView() {
-    this.animateCameraTo(TOPDOWN_CAMERA_POS, TOPDOWN_TARGET, 620);
+    const pose = this.getResponsiveTopDownPose();
+    this.animateCameraTo(pose.pos, pose.target, 620);
   }
 
   focusOnSvgCoords(coords, durationMs = 480) {
@@ -5551,15 +5688,75 @@ export class WarSandtableScene {
     }
   }
 
-  animateCameraTo(destPos, destTarget, durationMs = 600) {
+  animateCameraTo(destPos, destTarget, durationMs = 600, opts = {}) {
+    this.tourDrift = null;
     this.cameraAnim = {
       startPos: this.camera.position.clone(),
       endPos: destPos.clone(),
       startTarget: this.controls.target.clone(),
       endTarget: destTarget.clone(),
       startTime: performance.now(),
-      duration: durationMs
+      duration: durationMs,
+      easeInOut: Boolean(opts.easeInOut),
+      onDone: opts.onDone || null
     };
+  }
+
+  getCameraDistance() {
+    return this.camera.position.distanceTo(this.controls.target);
+  }
+
+  getCameraState() {
+    return {
+      pos: this.camera.position.clone(),
+      target: this.controls.target.clone()
+    };
+  }
+
+  restoreCameraState(state, durationMs = 620) {
+    if (!state?.pos || !state?.target) return;
+    this.animateCameraTo(state.pos, state.target, durationMs, { easeInOut: true });
+  }
+
+  setCameraInstant(targetSvg, offsetObj) {
+    this.cameraAnim = null;
+    this.tourDrift = null;
+    const w = svgToWorld(targetSvg.x, targetSvg.y);
+    const tx = Math.max(-46, Math.min(46, w.x));
+    const tz = Math.max(-28, Math.min(28, w.z));
+    this.controls.target.set(tx, 0, tz);
+    this.camera.position.set(tx + offsetObj.x, offsetObj.y, tz + offsetObj.z);
+    this.controls.update();
+  }
+
+  flyToTourShot(targetSvg, camOffset, durationMs = 1350, orbitDriftRad = 0, driftDurationSec = 6.0) {
+    const w = svgToWorld(targetSvg.x, targetSvg.y);
+    const tx = Math.max(-46, Math.min(46, w.x));
+    const tz = Math.max(-28, Math.min(28, w.z));
+    const destTarget = new Vector3(tx, 0, tz);
+    const destPos = new Vector3(tx + camOffset.x, camOffset.y, tz + camOffset.z);
+    this.animateCameraTo(destPos, destTarget, durationMs, {
+      easeInOut: true,
+      onDone: () => {
+        if (Math.abs(orbitDriftRad) > 1e-4) {
+          this.tourDrift = {
+            baseOffset: new Vector3(camOffset.x, camOffset.y, camOffset.z),
+            target: destTarget.clone(),
+            startTime: performance.now(),
+            durationMs: Math.max(1000, driftDurationSec * 1000),
+            totalAngle: orbitDriftRad
+          };
+        }
+      }
+    });
+  }
+
+  stopTourDrift() {
+    this.tourDrift = null;
+  }
+
+  getWebGLCanvas() {
+    return this.renderer.domElement;
   }
 
   getProjectedLabels() {
@@ -5644,6 +5841,8 @@ export class WarSandtableScene {
         id: it.id,
         kind: it.kind,
         faction: it.faction,
+        pairGroup: it.pairGroup || null,
+        rawValue: it.rawValue ?? null,
         text: it.text,
         subText: it.subText,
         x: sx,
@@ -5667,10 +5866,31 @@ export class WarSandtableScene {
 
       if (this.cameraAnim) {
         const rawT = Math.min(1, (now - this.cameraAnim.startTime) / this.cameraAnim.duration);
-        const ease = 1 - Math.pow(1 - rawT, 3);
+        const ease = this.cameraAnim.easeInOut
+          ? (rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2)
+          : (1 - Math.pow(1 - rawT, 3));
         this.camera.position.lerpVectors(this.cameraAnim.startPos, this.cameraAnim.endPos, ease);
         this.controls.target.lerpVectors(this.cameraAnim.startTarget, this.cameraAnim.endTarget, ease);
-        if (rawT >= 1) this.cameraAnim = null;
+        if (rawT >= 1) {
+          const cb = this.cameraAnim.onDone;
+          this.cameraAnim = null;
+          cb?.();
+        }
+      } else if (this.tourDrift) {
+        const d = this.tourDrift;
+        const frac = Math.min(1, (now - d.startTime) / d.durationMs);
+        const angle = d.totalAngle * frac;
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const bx = d.baseOffset.x;
+        const bz = d.baseOffset.z;
+        this.controls.target.copy(d.target);
+        this.camera.position.set(
+          d.target.x + bx * cosA - bz * sinA,
+          d.baseOffset.y,
+          d.target.z + bx * sinA + bz * cosA
+        );
+        if (frac >= 1) this.tourDrift = null;
       }
 
       this.controls.target.x = Math.max(-52, Math.min(52, this.controls.target.x));
@@ -5753,6 +5973,24 @@ export class WarSandtableScene {
     }
     if (plateHeightsChanged) {
       this._popDotsHeightsDirty = true;
+    }
+
+    // 1b. 海峽 Shader 水波時間推進
+    if (this.waterLayer && this.layers.water) {
+      this.waterLayer.update(this.elapsed);
+    }
+
+    // 1c. 高原／山脈微縮地貌貼合板塊高度（遊戲／戰棋模式微降高度保留棋子主視覺）
+    if (this.terrainRelief && this.terrainGroup && this.terrainGroup.visible) {
+      const targetScaleY = (this.gameMode || this.wargameMode) ? 0.48 : 1.0;
+      for (let i = 0; i < this.terrainRelief.clusters.length; i++) {
+        const cl = this.terrainRelief.clusters[i];
+        const plate = this.platesByKey.get(cl.plateKey);
+        cl.mesh.position.y = (plate ? plate.currentHeight : 1.0) - 0.02;
+        if (Math.abs(cl.mesh.scale.y - targetScaleY) > 1e-3) {
+          cl.mesh.scale.y += (targetScaleY - cl.mesh.scale.y) * lerpSpeed;
+        }
+      }
     }
 
     // 2. 城市錨點貼合所屬板塊頂面高度與脈衝效果
@@ -6161,7 +6399,10 @@ export class WarSandtableScene {
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointerup', this.onPointerUp);
+    dom.removeEventListener('pointercancel', this.onPointerCancel);
     dom.removeEventListener('pointerleave', this.onPointerLeave);
+    this.waterLayer?.dispose();
+    this.terrainRelief?.dispose();
     this.controls.dispose();
     this.renderer.dispose();
   }

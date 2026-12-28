@@ -81,6 +81,8 @@ export const MODE_GUIDES = {
       { key: '←/→', label: '逐月微調' },
       { key: '1-4', label: '地圖模式' },
       { key: 'M', label: '測距' },
+      { key: 'C', label: '劇院導覽' },
+      { key: 'V', label: '縮時錄影' },
       { key: 'R/T', label: '重置/正俯視' },
       { key: 'G', label: '總署長模式' },
       { key: 'W', label: '東大陸戰棋' },

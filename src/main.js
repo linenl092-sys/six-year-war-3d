@@ -29,6 +29,8 @@ import {
 import { WargameUI } from './wargameUI.js';
 import { WG_CITY_BY_ID, WG_POWER_BY_ID, WG_TACTICAL_POWERS, WG_COMMANDERS, getUnitProfile } from './wargameData.js';
 import { loadGuideSeen, markGuideSeen } from './guideData.js';
+import { StoryTourController } from './storyTour.js';
+import { TimelapseRecorder } from './timelapseRecorder.js';
 
 const SPEEDS = [1, 2, 4]; // 月／秒 基礎倍率
 const BASE_MONTHS_PER_SEC = 1.6;
@@ -1161,14 +1163,26 @@ const scene = new WarSandtableScene(canvasRoot, {
   onMeasureChange: (state) => {
     ui.updateMeasureHUD(state);
   },
+  onUserCameraControl: () => {
+    if (storyTour.active) {
+      storyTour.setManualCameraHold(true);
+    }
+  },
   onFrame: () => {
     if (wargameModeActive) {
       wargameUI.syncCityBadges(scene.getProjectedWargameCities());
       return;
     }
-    ui.syncLabels(scene.getProjectedLabels());
     if (!gameModeActive) {
-      ui.syncTroopLabels(scene.getProjectedTroopLabels());
+      ui.syncTroopLabels(scene.getProjectedTroopLabels(), scene.getCameraDistance());
+    }
+    ui.syncLabels(scene.getProjectedLabels());
+    if (!gameModeActive && timelapseRecorder.isRecording()) {
+      timelapseRecorder.captureFrame(
+        scene.getWebGLCanvas(),
+        ui.lastResolvedLabels,
+        ui.lastResolvedTroops
+      );
     }
   }
 });
@@ -1842,6 +1856,8 @@ function setActiveMode(nextMode) {
   // 僅在離開史實模式時記住月份
   if (prevMode === 'historical') {
     savedHistoricalMonth = currentMonth;
+    if (storyTour.active) stopStoryTour();
+    if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
     if (playing) {
       playing = false;
       ui.setPlaying(false);
@@ -1849,7 +1865,9 @@ function setActiveMode(nextMode) {
     if (measureMode) setMeasureMode(false);
     ui.closeGuide();
     ui.closeDrawer();
-    ui.syncTroopLabels([]);
+    ui.setLayersPanelVisible(false);
+    document.body.classList.remove('mobile-layers-open', 'measure-mode-active', 'timelapse-recording');
+    ui.syncTroopLabels([], scene.getCameraDistance());
     scene.setSelected(null);
   } else if (prevMode === 'director') {
     stopDirectorSpecTimers();
@@ -1981,7 +1999,7 @@ const ui = new WarUI({
     if (key === 'labels' && !enabled) {
       ui.syncLabels([]);
     } else if (key === 'troops' && !enabled) {
-      ui.syncTroopLabels([]);
+      ui.syncTroopLabels([], scene.getCameraDistance());
     }
   },
   onBarModeChange: (mode) => {
@@ -2017,11 +2035,291 @@ function setMonth(m) {
   }
 }
 
+function showSandboxToast(msg, durationMs = 3400) {
+  const el = document.getElementById('sandbox-toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showSandboxToast._timer);
+  showSandboxToast._timer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, durationMs);
+}
+
+// ---------- v6.0 劇院自動運鏡導覽（Story Tour）整合 ----------
+const elTourBar = document.getElementById('story-tour-bar');
+const elTourBadge = document.getElementById('tour-badge');
+const elTourMonth = document.getElementById('tour-month');
+const elTourDots = document.getElementById('tour-dots');
+const elTourTitle = document.getElementById('tour-title');
+const elTourCaption = document.getElementById('tour-caption');
+const elTourFill = document.getElementById('tour-progress-fill');
+const btnStoryTour = document.getElementById('btn-story-tour');
+const btnTourPrev = document.getElementById('btn-tour-prev');
+const btnTourPause = document.getElementById('btn-tour-pause');
+const btnTourNext = document.getElementById('btn-tour-next');
+const btnTourResumeCam = document.getElementById('btn-tour-resume-cam');
+const btnTourExit = document.getElementById('btn-tour-exit');
+
+let tourSavedState = null;
+
+function formatTourMonth(m) {
+  const rounded = Math.round(m);
+  if (rounded <= 0) return '第 0 年（戰前）';
+  const y = Math.floor((rounded - 1) / 12) + 1;
+  const mo = ((rounded - 1) % 12) + 1;
+  return `第 ${y} 年 ${String(mo).padStart(2, '0')} 月`;
+}
+
+function renderStoryTourUI(snap) {
+  if (!elTourBar) return;
+  if (!snap.active) {
+    elTourBar.classList.add('hidden');
+    document.body.classList.remove('story-tour-active');
+    btnStoryTour?.classList.remove('active');
+    return;
+  }
+  elTourBar.classList.remove('hidden');
+  document.body.classList.add('story-tour-active');
+  btnStoryTour?.classList.add('active');
+
+  const ch = snap.chapter;
+  elTourBadge.textContent = ch.badge;
+  elTourBadge.className = `tour-badge phase-${ch.phase}`;
+  elTourMonth.textContent = formatTourMonth(currentMonth);
+  elTourTitle.textContent = `${ch.index + 1}/${snap.chapterCount}・${ch.title}`;
+  elTourCaption.textContent = ch.caption;
+  elTourFill.style.width = `${Math.round(snap.progress * 100)}%`;
+  btnTourPause.textContent = snap.paused ? '▶ 繼續' : '❚❚ 暫停';
+  btnTourResumeCam?.classList.toggle('hidden', !snap.manualCameraHold);
+
+  if (elTourDots) {
+    if (elTourDots.childElementCount !== snap.chapterCount) {
+      elTourDots.innerHTML = '';
+      for (let i = 0; i < snap.chapterCount; i++) {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'tour-dot';
+        dot.title = `跳至第 ${i + 1} 章：${storyTour.chapters[i]?.title || ''}`;
+        dot.addEventListener('click', () => {
+          storyTour.goToChapter(i, true);
+          soundEngine.playStamp();
+        });
+        elTourDots.appendChild(dot);
+      }
+    }
+    Array.from(elTourDots.children).forEach((dot, idx) => {
+      dot.classList.toggle('active', idx === snap.chapterIndex);
+      dot.classList.toggle('done', idx < snap.chapterIndex);
+    });
+  }
+}
+
+const storyTour = new StoryTourController({
+  onApplyShot: (ch) => {
+    if (ch.mapMode) setMapMode(ch.mapMode);
+    if (typeof ch.popDots === 'boolean') {
+      scene.setLayers({ popDots: ch.popDots });
+      ui.setLayerCheckbox('popDots', ch.popDots);
+    }
+    if (!ch.keepCamera) {
+      scene.flyToTourShot(ch.targetSvg, ch.camOffset, 1350, ch.orbitDriftRad, ch.durationSec);
+    }
+  },
+  onMonthTick: (m) => {
+    setMonth(m);
+    if (elTourMonth) elTourMonth.textContent = formatTourMonth(m);
+  },
+  onProgressTick: (frac) => {
+    if (elTourFill) elTourFill.style.width = `${Math.round(frac * 100)}%`;
+  },
+  onStateChange: (snap) => renderStoryTourUI(snap),
+  onComplete: () => {
+    showSandboxToast('劇院導覽播放完畢，可自由拖曳視角或按 Esc 退出', 4200);
+  }
+});
+
+function startStoryTour() {
+  if (activeMode !== 'historical' || timelapseRecorder.isRecording()) return;
+  if (playing) {
+    playing = false;
+    ui.setPlaying(false);
+  }
+  if (measureMode) setMeasureMode(false);
+  ui.closeGuide();
+  ui.closeDrawer();
+  ui.setLayersPanelVisible(false);
+  scene.setSelected(null);
+
+  tourSavedState = {
+    month: currentMonth,
+    mapMode: ui.mapMode,
+    popDots: Boolean(scene.layers.popDots),
+    camera: scene.getCameraState()
+  };
+  soundEngine.playTelegraph();
+  storyTour.start(0);
+}
+
+function stopStoryTour() {
+  if (!storyTour.active) return;
+  storyTour.stop(true);
+  scene.stopTourDrift();
+  renderStoryTourUI(storyTour.getSnapshot());
+  if (tourSavedState) {
+    setMapMode(tourSavedState.mapMode);
+    scene.setLayers({ popDots: tourSavedState.popDots });
+    ui.setLayerCheckbox('popDots', tourSavedState.popDots);
+    setMonth(tourSavedState.month);
+    scene.restoreCameraState(tourSavedState.camera, 620);
+    tourSavedState = null;
+  }
+}
+
+btnStoryTour?.addEventListener('click', () => {
+  if (storyTour.active) stopStoryTour();
+  else startStoryTour();
+});
+btnTourPrev?.addEventListener('click', () => storyTour.stepChapter(-1));
+btnTourPause?.addEventListener('click', () => storyTour.togglePause());
+btnTourNext?.addEventListener('click', () => storyTour.stepChapter(1));
+btnTourResumeCam?.addEventListener('click', () => storyTour.resumeCamera());
+btnTourExit?.addEventListener('click', () => stopStoryTour());
+
+// ---------- v6.0 0–72 月戰史縮時錄影匯出整合 ----------
+const elTlModal = document.getElementById('timelapse-modal');
+const elTlError = document.getElementById('tl-error');
+const elTlStatus = document.getElementById('timelapse-status-pill');
+const elTlStatusText = document.getElementById('tl-status-text');
+const btnTimelapse = document.getElementById('btn-timelapse');
+const btnTlClose = document.getElementById('btn-tl-close');
+const btnTlCancel = document.getElementById('btn-tl-cancel');
+const btnTlStart = document.getElementById('btn-tl-start');
+const btnTlAbort = document.getElementById('btn-tl-abort');
+
+const tlOptions = {
+  resolution: '720p',
+  durationSec: 24,
+  cameraMode: 'cinematic'
+};
+let tlSavedState = null;
+
+function openTimelapseModal() {
+  if (activeMode !== 'historical' || timelapseRecorder.isRecording()) return;
+  if (storyTour.active) stopStoryTour();
+  elTlError?.classList.add('hidden');
+  elTlModal?.classList.remove('hidden');
+  soundEngine.playStamp();
+}
+
+function closeTimelapseModal() {
+  elTlModal?.classList.add('hidden');
+}
+
+elTlModal?.querySelectorAll('.tl-seg').forEach((seg) => {
+  const group = seg.dataset.tlGroup;
+  seg.querySelectorAll('.tl-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      seg.querySelectorAll('.tl-chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      const val = chip.dataset.tlVal;
+      tlOptions[group] = group === 'durationSec' ? Number(val) : val;
+    });
+  });
+});
+
+const timelapseRecorder = new TimelapseRecorder({
+  onBegin: (opts) => {
+    tlSavedState = {
+      month: currentMonth,
+      camera: scene.getCameraState(),
+      popDots: Boolean(scene.layers.popDots)
+    };
+    if (playing) {
+      playing = false;
+      ui.setPlaying(false);
+    }
+    ui.closeDrawer();
+    ui.setLayersPanelVisible(false);
+    if (opts.usePopDots) {
+      scene.setLayers({ popDots: true });
+      ui.setLayerCheckbox('popDots', true);
+    }
+    if (opts.cameraMode === 'overview') {
+      scene.setCameraInstant({ x: 540, y: 318 }, { x: 0, y: 66, z: 62 });
+    } else if (opts.cameraMode === 'topdown') {
+      scene.setCameraInstant({ x: 540, y: 310 }, { x: 0, y: 96, z: 3.5 });
+    } else if (opts.cameraMode === 'cinematic') {
+      scene.setCameraInstant({ x: 540, y: 318 }, { x: 0, y: 66, z: 62 });
+    }
+    setMonth(0);
+    document.body.classList.add('timelapse-recording');
+    elTlStatus?.classList.remove('hidden');
+    if (elTlStatusText) elTlStatusText.textContent = '錄製中 0% · 第 0 年（戰前）';
+    btnTimelapse?.classList.add('active');
+  },
+  onSetMonth: (m) => setMonth(m),
+  onSetCameraInstant: (targetSvg, offset) => scene.setCameraInstant(targetSvg, offset),
+  onProgress: (pct, m) => {
+    if (elTlStatusText) elTlStatusText.textContent = `錄製中 ${pct}% · ${formatTourMonth(m)}`;
+  },
+  onRestore: () => {
+    document.body.classList.remove('timelapse-recording');
+    elTlStatus?.classList.add('hidden');
+    btnTimelapse?.classList.remove('active');
+    if (tlSavedState) {
+      setMonth(tlSavedState.month);
+      scene.setLayers({ popDots: tlSavedState.popDots });
+      ui.setLayerCheckbox('popDots', tlSavedState.popDots);
+      scene.restoreCameraState(tlSavedState.camera, 480);
+      tlSavedState = null;
+    }
+  },
+  onFinished: ({ filename, sizeMb, durationSec }) => {
+    showSandboxToast(`縮時影片匯出完成：${filename}（${sizeMb} MB · ${durationSec}s）`, 5200);
+  },
+  onCancelled: () => {
+    showSandboxToast('已取消縮時錄影');
+  }
+});
+
+btnTimelapse?.addEventListener('click', () => {
+  if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
+  else openTimelapseModal();
+});
+btnTlClose?.addEventListener('click', closeTimelapseModal);
+btnTlCancel?.addEventListener('click', closeTimelapseModal);
+elTlModal?.addEventListener('click', (e) => {
+  if (e.target === elTlModal) closeTimelapseModal();
+});
+btnTlAbort?.addEventListener('click', () => timelapseRecorder.cancel());
+btnTlStart?.addEventListener('click', () => {
+  const res = timelapseRecorder.start({
+    ...tlOptions,
+    drawLabels: Boolean(document.getElementById('chk-tl-labels')?.checked),
+    drawCaptions: Boolean(document.getElementById('chk-tl-captions')?.checked),
+    usePopDots: Boolean(document.getElementById('chk-tl-popdots')?.checked)
+  });
+  if (!res.ok) {
+    if (elTlError) {
+      elTlError.textContent = res.reason;
+      elTlError.classList.remove('hidden');
+    } else {
+      showSandboxToast(res.reason, 4500);
+    }
+    return;
+  }
+  closeTimelapseModal();
+  soundEngine.playTelegraph();
+});
+
 function playbackLoop(now) {
   const dt = Math.min((now - lastTickMs) / 1000, 0.1);
   lastTickMs = now;
 
-  if (playing) {
+  if (storyTour.active && activeMode === 'historical') {
+    storyTour.update(dt);
+  } else if (playing) {
     const next = currentMonth + dt * BASE_MONTHS_PER_SEC * SPEEDS[speedIdx];
     if (next >= 72) {
       setMonth(72);
@@ -2268,6 +2566,42 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.key === 'c' || e.key === 'C') {
+    if (activeMode === 'historical' && !timelapseRecorder.isRecording()) {
+      if (storyTour.active) stopStoryTour();
+      else startStoryTour();
+    }
+    return;
+  }
+
+  if (e.key === 'v' || e.key === 'V') {
+    if (activeMode === 'historical') {
+      if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
+      else if (elTlModal && !elTlModal.classList.contains('hidden')) closeTimelapseModal();
+      else openTimelapseModal();
+    }
+    return;
+  }
+
+  if (storyTour.active && activeMode === 'historical') {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      storyTour.togglePause();
+    } else if (e.code === 'ArrowLeft') {
+      storyTour.stepChapter(-1);
+    } else if (e.code === 'ArrowRight') {
+      storyTour.stepChapter(1);
+    } else if (e.code === 'Escape') {
+      stopStoryTour();
+    }
+    return;
+  }
+
+  if (elTlModal && !elTlModal.classList.contains('hidden')) {
+    if (e.code === 'Escape') closeTimelapseModal();
+    return;
+  }
+
   if (e.code === 'Space') {
     e.preventDefault();
     if (!playing && currentMonth >= 72) setMonth(0);
@@ -2281,7 +2615,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 'm' || e.key === 'M') {
     setMeasureMode(!measureMode);
   } else if (e.code === 'Escape') {
-    if (ui.isGuideOpen()) ui.closeGuide();
+    if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
+    else if (ui.isGuideOpen()) ui.closeGuide();
     else if (measureMode) setMeasureMode(false);
     else {
       ui.closeDrawer();
