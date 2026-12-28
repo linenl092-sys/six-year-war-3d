@@ -190,6 +190,27 @@ const PLATEAU_REGIONS = [
     snowLine: 1.32
   },
   {
+    id: 'hilotina-zephyr-massif',
+    plateKey: 'hilotina:0',
+    baseH: 0.68,
+    tiers: 2,
+    steepness: 4.4,
+    warpAmp: 6,
+    warpScale: 0.045,
+    lobes: [
+      { cx: 506, cy: 390, rx: 32, ry: 22 },
+      { cx: 536, cy: 392, rx: 32, ry: 24 }
+    ],
+    palette: {
+      foot: '#2c4152',
+      cliff: '#486073',
+      top: '#78887f',
+      high: '#c8b47c',
+      snow: '#eef5fb'
+    },
+    snowLine: 1.46
+  },
+  {
     id: 'nongpa-highland',
     plateKey: 'nongpa:0',
     baseH: 0.78,
@@ -264,15 +285,35 @@ const RIDGE_CHAINS = [
     snowLine: 1.15,
     palette: { foot: '#44586e', cliff: '#5e738a', top: '#839cb3', high: '#bdd0e0', snow: '#eef4fa' }
   },
-  // 3. 希洛蒂納南緣與風息天塹高山群
+  // 3. 希洛蒂納南緣與風息天塹雙壁峽谷＋高山魔金礦脈主峰群
   {
-    id: 'hilotina-zephyr-wall',
+    id: 'hilotina-magic-gold-peaks',
     plateKey: 'hilotina:0',
-    pts: [[482, 404], [526, 416], [568, 422], [614, 410]],
+    pts: [[508, 372], [521, 376], [536, 386], [556, 398], [586, 404], [616, 394]],
+    width: 24,
+    peakH: 2.48,
+    noiseSeed: 313,
+    snowLine: 1.48,
+    palette: { foot: '#2d3f50', cliff: '#4e5f6e', top: '#8e8868', high: '#d8bc74', snow: '#f1f7fc' }
+  },
+  {
+    id: 'hilotina-sefir-cliff',
+    plateKey: 'hilotina:0',
+    pts: [[476, 398], [489, 395], [496, 380], [492, 408]],
+    width: 18,
+    peakH: 2.15,
+    noiseSeed: 317,
+    snowLine: 1.40,
+    palette: { foot: '#2c4152', cliff: '#455f75', top: '#6d8fa8', high: '#aec8db', snow: '#eff6fc' }
+  },
+  {
+    id: 'hilotina-south-wall',
+    plateKey: 'hilotina:0',
+    pts: [[494, 412], [526, 420], [570, 424], [616, 410]],
     width: 22,
-    peakH: 2.08,
+    peakH: 2.18,
     noiseSeed: 307,
-    snowLine: 1.24,
+    snowLine: 1.26,
     palette: { foot: '#31495c', cliff: '#4a667c', top: '#6d93ad', high: '#abc9dc', snow: '#edf5fb' }
   },
   // 4. 阿斯爾德中央高原磐岩要塞脊
@@ -406,6 +447,36 @@ const RIDGE_CHAINS = [
 
 const CONTOUR_LEVELS = [0.42, 0.90, 1.42, 1.95];
 
+// 山地／懸崖豁免集合：這些地標本就坐落於高山、斷崖或峽谷之上，不可挖平歸零
+const MOUNTAIN_CITY_IDS = new Set(['sefir']);
+const MOUNTAIN_RESOURCE_IDS = new Set(['res-metal-1', 'res-metal-2']);
+const MOUNTAIN_BATTLE_IDS = new Set(['battle-zephyr-gap']);
+
+// 峽谷開鑿通道（形成兩側峭壁陡聳、中央谷底高懸之 V 型天塹）
+const CANYON_CUTS = [
+  {
+    id: 'zephyr-gap-canyon',
+    plateKey: 'hilotina:0',
+    pts: [[496, 370], [504, 385], [511, 401]],
+    r0: 1.6,
+    r1: 7.4,
+    floorFactor: 0.42
+  }
+];
+
+function evalCanyonFactor(sx, sy, plateKey) {
+  let factor = 1.0;
+  for (let i = 0; i < CANYON_CUTS.length; i++) {
+    const cut = CANYON_CUTS[i];
+    if (cut.plateKey !== plateKey) continue;
+    const d = distToPolyline(sx, sy, cut.pts);
+    if (d >= cut.r1) continue;
+    const f = cut.floorFactor + (1.0 - cut.floorFactor) * smoothstep(cut.r0, cut.r1, d);
+    if (f < factor) factor = f;
+  }
+  return factor;
+}
+
 // 按 plateKey 聚合高原與山脈定義
 function indexTerrainByPlate() {
   const map = new Map();
@@ -450,12 +521,13 @@ function computePlateRegionBounds(entry, hostBounds) {
   };
 }
 
-// 收集所有必須開鑿谷地避讓之城市／鐵路／資源／戰役
+// 收集所有必須開鑿谷地避讓之城市／鐵路／資源／戰役（排除高山／懸崖地標）
 function collectClearanceFeatures(cities, railways, resources, battles) {
   const feats = [];
   if (Array.isArray(cities)) {
     for (const c of cities) {
-      if (c?.coords) feats.push({ x: c.coords.x, y: c.coords.y, r0: 8.5, r1: 16.5 });
+      if (!c?.coords || MOUNTAIN_CITY_IDS.has(c.id)) continue;
+      feats.push({ x: c.coords.x, y: c.coords.y, r0: 6.5, r1: 12.5 });
     }
   }
   if (Array.isArray(railways)) {
@@ -463,25 +535,29 @@ function collectClearanceFeatures(cities, railways, resources, battles) {
       for (const seg of rw.segments || []) {
         const pts = seg.sampled || seg.points || [];
         for (let i = 0; i < pts.length; i += 2) {
-          feats.push({ x: pts[i].x, y: pts[i].y, r0: 5.0, r1: 12.0 });
+          feats.push({ x: pts[i].x, y: pts[i].y, r0: 3.8, r1: 8.8 });
         }
         if (pts.length > 0) {
           const last = pts[pts.length - 1];
-          feats.push({ x: last.x, y: last.y, r0: 5.0, r1: 12.0 });
+          feats.push({ x: last.x, y: last.y, r0: 3.8, r1: 8.8 });
         }
       }
     }
   }
   if (Array.isArray(resources)) {
     for (const res of resources) {
+      const id = res?.id || res?.resource?.id;
       const pt = res?.coords || res?.resource?.coords;
-      if (pt) feats.push({ x: pt.x, y: pt.y, r0: 7.0, r1: 13.5 });
+      if (!pt || MOUNTAIN_RESOURCE_IDS.has(id)) continue;
+      feats.push({ x: pt.x, y: pt.y, r0: 6.0, r1: 11.5 });
     }
   }
   if (Array.isArray(battles)) {
     for (const b of battles) {
+      const id = b?.id || b?.battle?.id;
       const pt = b?.mapCoords || b?.battle?.mapCoords;
-      if (pt) feats.push({ x: pt.x, y: pt.y, r0: 8.0, r1: 14.5 });
+      if (!pt || MOUNTAIN_BATTLE_IDS.has(id)) continue;
+      feats.push({ x: pt.x, y: pt.y, r0: 7.0, r1: 12.5 });
     }
   }
   return feats;
@@ -664,6 +740,8 @@ export function buildTerrainReliefClusters(nationPolygons, cities, railways, res
   });
 
   const clusters = [];
+  const clusterByPlate = new Map();
+  const plateGrids = new Map();
   const disposables = [];
   const tmpColor = new Color();
   const strataColor = new Color();
@@ -710,13 +788,16 @@ export function buildTerrainReliefClusters(nationPolygons, cities, railways, res
           continue;
         }
         const edgeDist = distancePointToPolygon({ x: sx, y: sy }, hostPoly);
-        if (edgeDist < 2.0) {
+        const minEdge = plateKey === 'hilotina:0' ? 1.2 : 2.0;
+        const maxEdge = plateKey === 'hilotina:0' ? 5.2 : 7.5;
+        if (edgeDist < minEdge) {
           vy[idx] = 0;
           continue;
         }
-        const edgeFade = smoothstep(2.0, 7.5, edgeDist);
+        const edgeFade = smoothstep(minEdge, maxEdge, edgeDist);
         const clearFade = evalClearance(sx, sy, vFeats);
-        const finalH = sample.rawH * edgeFade * clearFade;
+        const canyonFade = evalCanyonFactor(sx, sy, plateKey);
+        const finalH = sample.rawH * edgeFade * clearFade * canyonFade;
         vy[idx] = finalH;
         vSnow[idx] = sample.domSnow;
         vIsPlateau[idx] = sample.domIsPlateau ? 1 : 0;
@@ -727,6 +808,9 @@ export function buildTerrainReliefClusters(nationPolygons, cities, railways, res
         }
       }
     }
+
+    // 儲存網格供 O(1) 雙線性地形高度查詢（供城市、資源、戰役、紫點與戰線光帶貼地）
+    plateGrids.set(plateKey, { rb, step, rows, cols, vy });
 
     // 2. 構建三角面、坡度×高度×岩層地質著色與 Marching-Triangles 等高線
     const pos = [];
@@ -846,21 +930,63 @@ export function buildTerrainReliefClusters(nationPolygons, cities, railways, res
     totalContourSegs += contourSegs;
     group.add(clusterGroup);
 
-    clusters.push({
+    const clusterObj = {
       plateKey,
       mesh: clusterGroup, // 保持與 scene.js 現有 cl.mesh.position.y / scale.y 相容
       triCount,
       contourSegs
-    });
+    };
+    clusters.push(clusterObj);
+    clusterByPlate.set(plateKey, clusterObj);
   }
 
   const buildMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
 
+  function sampleGrid(grid, sx, sy) {
+    const { rb, step: gStep, rows, cols, vy } = grid;
+    const fy = (sy - rb.minY) / gStep;
+    if (fy < 0 || fy > rows - 1) return 0;
+    const r0 = Math.min(rows - 2, Math.max(0, Math.floor(fy)));
+    const ty = fy - r0;
+    const xShift0 = (r0 & 1) ? gStep * 0.5 : 0;
+    const xShift1 = ((r0 + 1) & 1) ? gStep * 0.5 : 0;
+    const fx0 = (sx - rb.minX - xShift0) / gStep;
+    const fx1 = (sx - rb.minX - xShift1) / gStep;
+    if (fx0 < 0 || fx0 > cols - 1 || fx1 < 0 || fx1 > cols - 1) return 0;
+    const c0 = Math.min(cols - 2, Math.max(0, Math.floor(fx0)));
+    const c1 = Math.min(cols - 2, Math.max(0, Math.floor(fx1)));
+    const tx0 = fx0 - c0;
+    const tx1 = fx1 - c1;
+    const base0 = r0 * cols;
+    const base1 = (r0 + 1) * cols;
+    const h0 = vy[base0 + c0] * (1 - tx0) + vy[base0 + c0 + 1] * tx0;
+    const h1 = vy[base1 + c1] * (1 - tx1) + vy[base1 + c1 + 1] * tx1;
+    return h0 * (1 - ty) + h1 * ty;
+  }
+
+  function sampleHeight(plateKey, sx, sy) {
+    const grid = plateGrids.get(plateKey);
+    if (!grid) return 0;
+    return sampleGrid(grid, sx, sy);
+  }
+
+  function sampleMaxHeight(sx, sy) {
+    let best = 0;
+    for (const grid of plateGrids.values()) {
+      const h = sampleGrid(grid, sx, sy);
+      if (h > best) best = h;
+    }
+    return best;
+  }
+
   return {
     group,
     clusters,
+    clusterByPlate,
     material,
     contourMat,
+    sampleHeight,
+    sampleMaxHeight,
     stats: {
       plateCount: clusters.length,
       totalTris,

@@ -302,7 +302,7 @@ function createRibbonGeometry(sampleCount) {
 /**
  * 原地更新扁平光帶頂點並依陸地旗標強制裁切（落海段退化為零面積三角形）
  */
-function updateClippedRibbon(geo, pts, onLandFlags, sampleCount, halfWidth, yHeight) {
+function updateClippedRibbon(geo, pts, onLandFlags, sampleCount, halfWidth, yHeight, ySampler = null) {
   const posArr = geo.attributes.position.array;
   const idxArr = geo.index.array;
   const count = Math.min(pts.length, sampleCount);
@@ -320,14 +320,15 @@ function updateClippedRibbon(geo, pts, onLandFlags, sampleCount, halfWidth, yHei
 
     const nx = -tz;
     const nz = tx;
+    const py = ySampler ? ySampler(pts[i]) : yHeight;
 
     const baseIdx = i * 6;
     posArr[baseIdx] = pCurr.x + nx * halfWidth;
-    posArr[baseIdx + 1] = yHeight;
+    posArr[baseIdx + 1] = py;
     posArr[baseIdx + 2] = pCurr.z + nz * halfWidth;
 
     posArr[baseIdx + 3] = pCurr.x - nx * halfWidth;
-    posArr[baseIdx + 4] = yHeight;
+    posArr[baseIdx + 4] = py;
     posArr[baseIdx + 5] = pCurr.z - nz * halfWidth;
   }
 
@@ -2492,13 +2493,62 @@ export class WarSandtableScene {
     this.popDotsGroup.add(this.popDotsMesh);
   }
 
+  getTerrainSurfaceOffset(plateKey, svgCoords) {
+    if (!this.layers.terrain || !this.terrainGroup?.visible || !this.terrainRelief || !plateKey || !svgCoords) {
+      return 0;
+    }
+    const cl = this.terrainRelief.clusterByPlate?.get(plateKey);
+    const sy = cl ? cl.mesh.scale.y : 1.0;
+    return this.terrainRelief.sampleHeight(plateKey, svgCoords.x, svgCoords.y) * sy;
+  }
+
+  getAnyTerrainSurfaceOffset(svgCoords) {
+    if (!this.layers.terrain || !this.terrainGroup?.visible || !this.terrainRelief || !svgCoords) {
+      return 0;
+    }
+    let best = 0;
+    const clusters = this.terrainRelief.clusters;
+    for (let i = 0; i < clusters.length; i++) {
+      const cl = clusters[i];
+      const h = this.terrainRelief.sampleHeight(cl.plateKey, svgCoords.x, svgCoords.y) * cl.mesh.scale.y;
+      if (h > best) {
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  sampleFrontlineBaseY(svgCoords, fallbackY, extraLift) {
+    const terrainOff = this.getAnyTerrainSurfaceOffset(svgCoords);
+    if (terrainOff <= 0.02) return fallbackY;
+    const pk = findContainingPlateKey(svgCoords);
+    const plate = pk ? this.platesByKey.get(pk) : null;
+    const baseH = plate ? Math.max(plate.currentHeight, plate.targetHeight) : 1.0;
+    return Math.max(fallbackY, baseH + terrainOff + extraLift);
+  }
+
+  updateFrontlineRibbons(eastPts, westPts) {
+    const sampleCoreY = (pt) => this.sampleFrontlineBaseY(pt, 1.46, 0.14);
+    const sampleGlowY = (pt) => this.sampleFrontlineBaseY(pt, 1.43, 0.11);
+    for (const fl of this.frontlineItems) {
+      const pts = fl.id === 'east' ? eastPts : westPts;
+      const onLandFlags = pts.map((p) => isPointOnEastLand(p));
+      updateClippedRibbon(fl.coreGeo, pts, onLandFlags, fl.sampleCount, 0.17, 1.46, sampleCoreY);
+      updateClippedRibbon(fl.glowGeo, pts, onLandFlags, fl.sampleCount, 0.46, 1.43, sampleGlowY);
+    }
+  }
+
   updatePopDotsHeights() {
     if (!this.popDotsGeo || !this.popDotPlateKeys) return;
     const posArr = this.popDotsGeo.attributes.position.array;
     const count = this.popDotPlateKeys.length;
     for (let i = 0; i < count; i++) {
-      const plate = this.platesByKey.get(this.popDotPlateKeys[i]);
-      posArr[i * 3 + 1] = (plate ? plate.currentHeight : 1.0) + 0.09;
+      const pk = this.popDotPlateKeys[i];
+      const plate = this.platesByKey.get(pk);
+      const sx = posArr[i * 3] / MAP_SCALE + MAP_WIDTH * 0.5;
+      const sz = posArr[i * 3 + 2] / MAP_SCALE + MAP_HEIGHT * 0.5;
+      const relief = this.getTerrainSurfaceOffset(pk, { x: sx, y: sz });
+      posArr[i * 3 + 1] = (plate ? plate.currentHeight : 1.0) + relief + 0.09;
     }
     this.popDotsGeo.attributes.position.needsUpdate = true;
   }
@@ -3146,17 +3196,21 @@ export class WarSandtableScene {
     // 2. 更新東／西雙層貼地戰線光帶（含陸地多邊形裁切，嚴禁跨海懸空）
     const eastPts = interpolateFrontline(PREPARED_FRONTLINES.east, this.month);
     const westPts = interpolateFrontline(PREPARED_FRONTLINES.west, this.month);
+    this._activeEastPts = eastPts;
+    this._activeWestPts = westPts;
     this._activeTroopLabels = this.month > 0
       ? getActiveTroopLabelsAtMonth(this.month, eastPts, westPts)
       : [];
     const showFrontline = this.month > 0 && this.layers.territories;
+    const sampleCoreY = (pt) => this.sampleFrontlineBaseY(pt, 1.46, 0.14);
+    const sampleGlowY = (pt) => this.sampleFrontlineBaseY(pt, 1.43, 0.11);
     for (const fl of this.frontlineItems) {
       const pts = fl.id === 'east' ? eastPts : westPts;
       const onLandFlags = pts.map((p) => isPointOnEastLand(p));
       const anyVisibleSeg = onLandFlags.some((flag, i) => i < onLandFlags.length - 1 && flag && onLandFlags[i + 1]);
 
-      updateClippedRibbon(fl.coreGeo, pts, onLandFlags, fl.sampleCount, 0.17, 1.46);
-      updateClippedRibbon(fl.glowGeo, pts, onLandFlags, fl.sampleCount, 0.46, 1.43);
+      updateClippedRibbon(fl.coreGeo, pts, onLandFlags, fl.sampleCount, 0.17, 1.46, sampleCoreY);
+      updateClippedRibbon(fl.glowGeo, pts, onLandFlags, fl.sampleCount, 0.46, 1.43, sampleGlowY);
 
       const vis = showFrontline && anyVisibleSeg;
       fl.coreMat.color.setHex(phaseMeta.hex);
@@ -3566,7 +3620,13 @@ export class WarSandtableScene {
     this.minorBattlesGroup.visible = this.layers.minorBattles;
     this.barsGroup.visible = this.layers.bars;
     this.popDotsGroup.visible = this.layers.popDots;
-    if ('terrain' in nextLayers) this.updatePlateVisuals();
+    if ('terrain' in nextLayers) {
+      this.updatePlateVisuals();
+      this._popDotsHeightsDirty = true;
+      if (this._activeEastPts && this._activeWestPts) {
+        this.updateFrontlineRibbons(this._activeEastPts, this._activeWestPts);
+      }
+    }
     if (this.layers.bars) this.updateBarTargets();
     if (this.layers.popDots) {
       this._popDotsHeightsDirty = true;
@@ -5993,10 +6053,10 @@ export class WarSandtableScene {
       }
     }
 
-    // 2. 城市錨點貼合所屬板塊頂面高度與脈衝效果
+    // 2. 城市錨點貼合所屬板塊頂面高度與地形表面
     for (const cm of this.cityMarkers) {
       const plate = this.platesByKey.get(cm.plateKey);
-      const topY = plate ? plate.currentHeight : 1.0;
+      const topY = (plate ? plate.currentHeight : 1.0) + this.getTerrainSurfaceOffset(cm.plateKey, cm.city.coords);
       cm.group.position.y = topY;
 
       const isHovered = this.hovered?.type === 'city' && this.hovered.city.id === cm.city.id;
@@ -6059,7 +6119,7 @@ export class WarSandtableScene {
       for (let i = 0; i < this.resourceMarkers.length; i++) {
         const rm = this.resourceMarkers[i];
         const plate = this.platesByKey.get(rm.plateKey);
-        rm.group.position.y = plate ? plate.currentHeight : 1.0;
+        rm.group.position.y = (plate ? plate.currentHeight : 1.0) + this.getTerrainSurfaceOffset(rm.plateKey, rm.resource.coords);
 
         const isFocus =
           (this.hovered?.type === 'resource' && this.hovered.resource.id === rm.resource.id) ||
@@ -6089,7 +6149,7 @@ export class WarSandtableScene {
       for (let i = 0; i < this.demonZoneMarkers.length; i++) {
         const dm = this.demonZoneMarkers[i];
         const plate = this.platesByKey.get(dm.plateKey);
-        dm.group.position.y = (plate ? plate.currentHeight : 1.0) + 0.04;
+        dm.group.position.y = (plate ? plate.currentHeight : 1.0) + this.getTerrainSurfaceOffset(dm.plateKey, dm.zone.coords) + 0.04;
 
         const isFocus =
           (this.hovered?.type === 'demonZone' && this.hovered.zone.id === dm.zone.id) ||
@@ -6111,7 +6171,7 @@ export class WarSandtableScene {
         if (mm.state === 'hidden') continue;
         if (!mm.isNaval && mm.plateKey) {
           const plate = this.platesByKey.get(mm.plateKey);
-          mm.group.position.y = (plate ? plate.currentHeight : 1.0) + 0.02;
+          mm.group.position.y = (plate ? plate.currentHeight : 1.0) + this.getTerrainSurfaceOffset(mm.plateKey, mm.minorBattle.coords) + 0.02;
         }
         const isFocus =
           (this.hovered?.type === 'minorBattle' && this.hovered.minorBattle.id === mm.minorBattle.id) ||
@@ -6140,7 +6200,7 @@ export class WarSandtableScene {
       if (bm.state === 'future') continue;
       if (!bm.isNaval && bm.plateKey) {
         const plate = this.platesByKey.get(bm.plateKey);
-        bm.group.position.y = (plate ? plate.currentHeight : 1.0) + 0.04;
+        bm.group.position.y = (plate ? plate.currentHeight : 1.0) + this.getTerrainSurfaceOffset(bm.plateKey, bm.battle.mapCoords) + 0.04;
       } else {
         bm.group.position.y = 0.22;
       }
