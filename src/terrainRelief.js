@@ -578,15 +578,24 @@ function computePlateRegionBounds(entry, hostBounds) {
 function collectClearanceFeatures(cities, railways, resources, battles, riverPoints = []) {
   const feats = [];
   if (Array.isArray(riverPoints)) {
-    for (let i = 0; i < riverPoints.length; i += 2) {
+    // 依 Strahler 河階分級開鑿：主幹寬谷 / 支流丘陵谷 / 山溪保留周圍高峰之淺峽溝
+    for (let i = 0; i < riverPoints.length; i += 3) {
       const p = riverPoints[i];
-      if (p) feats.push({ x: p.x, y: p.y, r0: 2.4, r1: 6.6 });
+      if (!p) continue;
+      const ord = p.order || 2;
+      if (ord === 3) {
+        feats.push({ x: p.x, y: p.y, r0: 1.5, r1: 5.2, floorFactor: 0.0 });
+      } else if (ord === 2) {
+        feats.push({ x: p.x, y: p.y, r0: 1.1, r1: 3.8, floorFactor: 0.08 });
+      } else {
+        feats.push({ x: p.x, y: p.y, r0: 0.85, r1: 2.8, floorFactor: 0.56 });
+      }
     }
   }
   if (Array.isArray(cities)) {
     for (const c of cities) {
       if (!c?.coords || MOUNTAIN_CITY_IDS.has(c.id)) continue;
-      feats.push({ x: c.coords.x, y: c.coords.y, r0: 6.5, r1: 12.5 });
+      feats.push({ x: c.coords.x, y: c.coords.y, r0: 6.5, r1: 12.5, floorFactor: 0.0 });
     }
   }
   if (Array.isArray(railways)) {
@@ -594,11 +603,11 @@ function collectClearanceFeatures(cities, railways, resources, battles, riverPoi
       for (const seg of rw.segments || []) {
         const pts = seg.sampled || seg.points || [];
         for (let i = 0; i < pts.length; i += 2) {
-          feats.push({ x: pts[i].x, y: pts[i].y, r0: 3.8, r1: 8.8 });
+          feats.push({ x: pts[i].x, y: pts[i].y, r0: 3.8, r1: 8.8, floorFactor: 0.0 });
         }
         if (pts.length > 0) {
           const last = pts[pts.length - 1];
-          feats.push({ x: last.x, y: last.y, r0: 3.8, r1: 8.8 });
+          feats.push({ x: last.x, y: last.y, r0: 3.8, r1: 8.8, floorFactor: 0.0 });
         }
       }
     }
@@ -608,7 +617,7 @@ function collectClearanceFeatures(cities, railways, resources, battles, riverPoi
       const id = res?.id || res?.resource?.id;
       const pt = res?.coords || res?.resource?.coords;
       if (!pt || MOUNTAIN_RESOURCE_IDS.has(id)) continue;
-      feats.push({ x: pt.x, y: pt.y, r0: 6.0, r1: 11.5 });
+      feats.push({ x: pt.x, y: pt.y, r0: 6.0, r1: 11.5, floorFactor: 0.0 });
     }
   }
   if (Array.isArray(battles)) {
@@ -616,7 +625,7 @@ function collectClearanceFeatures(cities, railways, resources, battles, riverPoi
       const id = b?.id || b?.battle?.id;
       const pt = b?.mapCoords || b?.battle?.mapCoords;
       if (!pt || MOUNTAIN_BATTLE_IDS.has(id)) continue;
-      feats.push({ x: pt.x, y: pt.y, r0: 7.0, r1: 12.5 });
+      feats.push({ x: pt.x, y: pt.y, r0: 7.0, r1: 12.5, floorFactor: 0.0 });
     }
   }
   return feats;
@@ -632,8 +641,13 @@ function evalClearance(sx, sy, feats) {
     if (dy > f.r1 || dy < -f.r1) continue;
     const d2 = dx * dx + dy * dy;
     if (d2 >= f.r1 * f.r1) continue;
-    if (d2 <= f.r0 * f.r0) return 0.0;
-    const s = smoothstep(f.r0, f.r1, Math.sqrt(d2));
+    const ff = f.floorFactor || 0.0;
+    if (d2 <= f.r0 * f.r0) {
+      if (ff === 0.0) return 0.0;
+      if (ff < factor) factor = ff;
+      continue;
+    }
+    const s = ff + (1.0 - ff) * smoothstep(f.r0, f.r1, Math.sqrt(d2));
     if (s < factor) factor = s;
   }
   return factor;

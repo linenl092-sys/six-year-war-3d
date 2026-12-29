@@ -105,7 +105,7 @@ import { getActiveTroopLabelsAtMonth } from './troopStrength.js';
 import { buildTerrainReliefClusters, getTerrainPlateBonus } from './terrainRelief.js';
 import { createWaterShaderLayer } from './waterShader.js';
 import { createBiomeTextures } from './biomeTexture.js';
-import { createRiversLayer, getAllRiverSamplePoints } from './rivers.js';
+import { createRiversLayer, getAllRiverSamplePoints, getBuiltRiverPaths } from './rivers.js';
 
 // 預快取顏色常量，避免在 setMonth / animateScene 迴圈中重複分配
 const BASE_SLATE = new Color('#131b2c');
@@ -888,7 +888,7 @@ export class WarSandtableScene {
 
   initTerritories() {
     try {
-      this.biomeTextures = createBiomeTextures(NATION_POLYGONS);
+      this.biomeTextures = createBiomeTextures(NATION_POLYGONS, getBuiltRiverPaths());
     } catch (err) {
       console.warn('[biomeTexture] 初始化失敗，維持純色板塊：', err);
       this.biomeTextures = null;
@@ -945,7 +945,7 @@ export class WarSandtableScene {
           color: baseTopColor.clone(),
           map: this.biomeTextures && this.layers.terrain ? this.biomeTextures.albedoMap : null,
           bumpMap: this.biomeTextures && this.layers.terrain ? this.biomeTextures.bumpMap : null,
-          bumpScale: 0.06,
+          bumpScale: 0.08,
           roughness: 0.68,
           metalness: 0.18,
           emissive: new Color(0x000000),
