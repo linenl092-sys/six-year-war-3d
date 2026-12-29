@@ -685,7 +685,7 @@ function sampleRawTerrain(sx, sy, entry, colorCache) {
       hPlateau = ph;
       if (ph * 0.92 > bestWeight) {
         bestWeight = ph * 0.92;
-        domPalette = colorCache.get(pl.id);
+        domPalette = colorCache ? colorCache.get(pl.id) : null;
         domSnow = pl.snowLine;
         domIsPlateau = true;
       }
@@ -710,7 +710,7 @@ function sampleRawTerrain(sx, sy, entry, colorCache) {
       hRidge = rh;
       if (rh > bestWeight) {
         bestWeight = rh;
-        domPalette = colorCache.get(rg.id);
+        domPalette = colorCache ? colorCache.get(rg.id) : null;
         domSnow = rg.snowLine;
         domIsPlateau = false;
       }
@@ -787,6 +787,95 @@ function appendContoursForTri(outSegs, ax, ay, az, bx, by, bz, cx, cy, cz, level
   if (pts.length === 6) {
     outSegs.push(pts[0], pts[1], pts[2], pts[3], pts[4], pts[5]);
   }
+}
+
+function sampleGridValue(grid, sx, sy) {
+  const { rb, step: gStep, rows, cols, vy } = grid;
+  const fy = (sy - rb.minY) / gStep;
+  if (fy < 0 || fy > rows - 1) return 0;
+  const r0 = Math.min(rows - 2, Math.max(0, Math.floor(fy)));
+  const ty = fy - r0;
+  const xShift0 = (r0 & 1) ? gStep * 0.5 : 0;
+  const xShift1 = ((r0 + 1) & 1) ? gStep * 0.5 : 0;
+  const fx0 = (sx - rb.minX - xShift0) / gStep;
+  const fx1 = (sx - rb.minX - xShift1) / gStep;
+  if (fx0 < 0 || fx0 > cols - 1 || fx1 < 0 || fx1 > cols - 1) return 0;
+  const c0 = Math.min(cols - 2, Math.max(0, Math.floor(fx0)));
+  const c1 = Math.min(cols - 2, Math.max(0, Math.floor(fx1)));
+  const tx0 = fx0 - c0;
+  const tx1 = fx1 - c1;
+  const base0 = r0 * cols;
+  const base1 = (r0 + 1) * cols;
+  const h0 = vy[base0 + c0] * (1 - tx0) + vy[base0 + c0 + 1] * tx0;
+  const h1 = vy[base1 + c1] * (1 - tx1) + vy[base1 + c1 + 1] * tx1;
+  return h0 * (1 - ty) + h1 * ty;
+}
+
+/**
+ * 輕量純數學地形高度與坡度查詢器（零 Three.js 網格分配，與 3D 雕塑網格高度完全一致）
+ */
+export function createTerrainHeightSampler(nationPolygons, cities, railways, resources, battles, riverPoints = []) {
+  const byPlateDef = indexTerrainByPlate();
+  const clearanceFeats = collectClearanceFeatures(cities, railways, resources, battles, riverPoints);
+  const plateGrids = new Map();
+  const step = 3.0;
+
+  for (const [plateKey, entry] of byPlateDef.entries()) {
+    const [nationId, idxStr] = plateKey.split(':');
+    const hostPoly = (nationPolygons[nationId] || [])[Number(idxStr)];
+    if (!hostPoly || hostPoly.length < 4) continue;
+
+    const hostBounds = computeBounds(hostPoly);
+    const rb = computePlateRegionBounds(entry, hostBounds);
+    const cols = Math.max(2, Math.ceil((rb.maxX - rb.minX) / step) + 1);
+    const rows = Math.max(2, Math.ceil((rb.maxY - rb.minY) / step) + 1);
+    const vy = new Float32Array(rows * cols);
+    const vFeats = clearanceFeats.filter(
+      (f) => f.x >= rb.minX - f.r1 && f.x <= rb.maxX + f.r1 && f.y >= rb.minY - f.r1 && f.y <= rb.maxY + f.r1
+    );
+
+    for (let r = 0; r < rows; r++) {
+      const sy = rb.minY + r * step;
+      const xShift = (r & 1) ? step * 0.5 : 0;
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const sx = rb.minX + c * step + xShift;
+        const sample = sampleRawTerrain(sx, sy, entry, null);
+        if (sample.rawH <= 0.025 || !isPointInPolygon({ x: sx, y: sy }, hostPoly)) {
+          vy[idx] = 0;
+          continue;
+        }
+        const edgeDist = distancePointToPolygon({ x: sx, y: sy }, hostPoly);
+        const minEdge = plateKey === 'hilotina:0' ? 1.2 : 2.0;
+        const maxEdge = plateKey === 'hilotina:0' ? 5.2 : 7.5;
+        if (edgeDist < minEdge) {
+          vy[idx] = 0;
+          continue;
+        }
+        const edgeFade = smoothstep(minEdge, maxEdge, edgeDist);
+        const clearFade = evalClearance(sx, sy, vFeats);
+        const canyonFade = evalCanyonFactor(sx, sy, plateKey);
+        vy[idx] = sample.rawH * edgeFade * clearFade * canyonFade;
+      }
+    }
+    plateGrids.set(plateKey, { rb, step, rows, cols, vy });
+  }
+
+  function sampleHeight(plateKey, sx, sy) {
+    const grid = plateGrids.get(plateKey);
+    if (!grid) return 0;
+    return sampleGridValue(grid, sx, sy);
+  }
+
+  function sampleSlope(plateKey, sx, sy) {
+    const grid = plateGrids.get(plateKey);
+    if (!grid) return 0;
+    const hx = sampleGridValue(grid, sx + 2, sy) - sampleGridValue(grid, sx - 2, sy);
+    const hy = sampleGridValue(grid, sx, sy + 2) - sampleGridValue(grid, sx, sy - 2);
+    return Math.hypot(hx, hy) / 4;
+  }
+
+  return { sampleHeight, sampleSlope };
 }
 
 /**
@@ -1040,13 +1129,13 @@ export function buildTerrainReliefClusters(nationPolygons, cities, railways, res
   function sampleHeight(plateKey, sx, sy) {
     const grid = plateGrids.get(plateKey);
     if (!grid) return 0;
-    return sampleGrid(grid, sx, sy);
+    return sampleGridValue(grid, sx, sy);
   }
 
   function sampleMaxHeight(sx, sy) {
     let best = 0;
     for (const grid of plateGrids.values()) {
-      const h = sampleGrid(grid, sx, sy);
+      const h = sampleGridValue(grid, sx, sy);
       if (h > best) best = h;
     }
     return best;

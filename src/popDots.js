@@ -1,8 +1,18 @@
 // 「一點十萬人」3D 紫點人口守恆與 600 點戰火熄滅確定性資料引擎
+// v7.6：對齊作者手繪原稿 × 3D 地形避峰（零高山／零雪峰）× 35 條高精度河谷聚落引力
 // 總點數：2,278 點（對應 2.278 億戰前人族，不含魔族）
 // 終局熄滅點數：600 點（對應 6,000 萬死難）
-import { NATION_POLYGONS, CASUALTY_BY_ID } from './state.js';
+import {
+  NATION_POLYGONS,
+  CASUALTY_BY_ID,
+  PARSED_RAILWAYS,
+  PARSED_RESOURCES,
+  PARSED_BATTLES
+} from './state.js';
+import { CITIES_DATA } from '../data/mapGeo.js';
 import { isPointInPolygon, computeBounds, distancePointToPolygon } from './geo.js';
+import { getAllRiverSamplePoints } from './rivers.js';
+import { createTerrainHeightSampler } from './terrainRelief.js';
 
 // 確定性雜湊與 PRNG（Mulberry32）
 function hashSeed(str) {
@@ -91,10 +101,56 @@ function violatesSpacing(x, y, existing, minDist) {
 }
 
 /**
- * 在指定國家板塊多邊形內以嚴格條件產生確定性點位
- * 永遠強制通過：isPointInPolygon === true 與魔族排斥區檢查
+ * 建立 35 條河系樣本點之 2D 空間雜湊格（cell=12 SVG），提供 O(1) 沿河距離與河心判定
  */
-function generateDotsForSpec(nationId, pathIndex, count, spec, rng, sharedExisting) {
+function buildRiverSpatialIndex(riverPoints, cellSize = 12) {
+  const grid = new Map();
+  for (let i = 0; i < riverPoints.length; i++) {
+    const p = riverPoints[i];
+    if (!p) continue;
+    const cx = Math.floor(p.x / cellSize);
+    const cy = Math.floor(p.y / cellSize);
+    const key = (cx + 200) * 1000 + (cy + 200);
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push(p);
+  }
+  return {
+    query(x, y) {
+      const cx = Math.floor(x / cellSize);
+      const cy = Math.floor(y / cellSize);
+      let minDist = Infinity;
+      let bestOrder = 0;
+      let inMainChannel = false;
+      for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        for (let gy = cy - 1; gy <= cy + 1; gy++) {
+          const bucket = grid.get((gx + 200) * 1000 + (gy + 200));
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const p = bucket[i];
+            const d = Math.hypot(x - p.x, y - p.y);
+            const ord = p.order || 1;
+            if (ord === 3 && d < 1.15) inMainChannel = true;
+            if (d < minDist) {
+              minDist = d;
+              bestOrder = ord;
+            }
+          }
+        }
+      }
+      return { minDist, bestOrder, inMainChannel };
+    }
+  };
+}
+
+/**
+ * 在指定國家板塊多邊形內以嚴格條件產生確定性點位
+ * 永遠強制通過：isPointInPolygon === true、魔族排斥區檢查、3D 地形避峰（零高山雪脊）與沿河谷引力
+ */
+function generateDotsForSpec(nationId, pathIndex, count, spec, rng, sharedExisting, env) {
   const poly = NATION_POLYGONS[nationId]?.[pathIndex];
   if (!poly || count <= 0) return [];
   const bounds = computeBounds(poly);
@@ -102,17 +158,62 @@ function generateDotsForSpec(nationId, pathIndex, count, spec, rng, sharedExisti
   const baseMargin = spec.margin ?? 0.85;
   const baseMinDist = spec.minDist ?? 1.4;
   const clusterFilter = spec.filter || null;
+  const maxH = spec.maxH ?? 0.56;
+  const maxSlope = spec.maxSlope ?? 0.052;
+  const riverAffinity = spec.riverAffinity ?? 0.55;
+  const coastMaxDist = spec.coastBand?.maxDist ?? Infinity;
+  const plateKey = `${nationId}:${pathIndex}`;
+  const terrain = env?.terrainSampler || null;
+  const riverIdx = env?.riverIndex || null;
 
   const out = [];
-  const plateKey = `${nationId}:${pathIndex}`;
 
-  const tryAccept = (x, y, margin, minDist) => {
+  const tryAccept = (x, y, margin, minDist, hCap, slCap, allowChannel, applyHabitWeight, enforceCoast) => {
     const pt = { x, y };
     if (isExcluded(x, y, exclusions)) return false;
     if (clusterFilter && !clusterFilter(x, y)) return false;
     if (!isPointInPolygon(pt, poly)) return false;
-    if (margin > 0 && distancePointToPolygon(pt, poly) < margin) return false;
+    const edgeDist = (margin > 0 || enforceCoast) ? distancePointToPolygon(pt, poly) : 0;
+    if (margin > 0 && edgeDist < margin) return false;
+    if (enforceCoast && edgeDist > coastMaxDist) return false;
+
+    const h = terrain ? terrain.sampleHeight(plateKey, x, y) : 0;
+    if (h > hCap) return false;
+    const sl = terrain ? terrain.sampleSlope(plateKey, x, y) : 0;
+    if (sl > slCap) return false;
+
+    const rp = riverIdx ? riverIdx.query(x, y) : { minDist: Infinity, bestOrder: 0, inMainChannel: false };
+    if (!allowChannel && rp.inMainChannel) return false;
+
     if (violatesSpacing(x, y, sharedExisting, minDist)) return false;
+
+    if (applyHabitWeight) {
+      let acceptP = 1.0;
+      // 高海拔柔和衰減：越靠近上限越稀疏，讓山腳自然過渡至無人的山脊
+      if (hCap > 0.05 && h > hCap * 0.55) {
+        const u = Math.min(1, (h - hCap * 0.55) / (hCap * 0.45));
+        acceptP *= Math.max(0.14, 1.0 - u * 0.86);
+      }
+      if (sl > slCap * 0.58) {
+        const u = Math.min(1, (sl - slCap * 0.58) / (slCap * 0.42));
+        acceptP *= Math.max(0.18, 1.0 - u * 0.82);
+      }
+      // 沿河谷聚落引力（靠近主幹河谷與支流沿岸大幅提升接受率）
+      if (riverAffinity > 0 && riverIdx) {
+        let boost = 0;
+        if (rp.bestOrder === 3 && rp.minDist <= 14) {
+          boost = (1.0 - rp.minDist / 14) * 0.85;
+        } else if (rp.bestOrder === 2 && rp.minDist <= 10) {
+          boost = (1.0 - rp.minDist / 10) * 0.58;
+        } else if (rp.bestOrder === 1 && rp.minDist <= 7 && h <= 0.42) {
+          boost = (1.0 - rp.minDist / 7) * 0.30;
+        }
+        const riverGate = (1.0 - riverAffinity * 0.62) + riverAffinity * 0.62 * Math.min(1, 0.25 + boost * 1.15);
+        acceptP *= Math.min(1.0, riverGate);
+      }
+      if (rng() > acceptP) return false;
+    }
+
     return true;
   };
 
@@ -127,7 +228,6 @@ function generateDotsForSpec(nationId, pathIndex, count, spec, rng, sharedExisti
     if (!relaxed && spec.mode === 'corridor') {
       return samplePolylineGaussian(rng, spec.pts, spec.sigma);
     }
-    // uniform in bounding box (或 relaxed fallback)
     const minX = spec.bx0 !== undefined && !relaxed ? spec.bx0 : bounds.minX;
     const maxX = spec.bx1 !== undefined && !relaxed ? spec.bx1 : bounds.maxX;
     const minY = spec.by0 !== undefined && !relaxed ? spec.by0 : bounds.minY;
@@ -138,20 +238,25 @@ function generateDotsForSpec(nationId, pathIndex, count, spec, rng, sharedExisti
     };
   };
 
+  const hasCoast = Number.isFinite(coastMaxDist);
   const phases = [
-    { tries: count * 90,  margin: baseMargin,       minDist: baseMinDist,        relaxed: false },
-    { tries: count * 120, margin: baseMargin * 0.5, minDist: baseMinDist * 0.68, relaxed: false },
-    { tries: count * 150, margin: baseMargin * 0.25,minDist: baseMinDist * 0.42, relaxed: false },
-    { tries: count * 200, margin: 0,                minDist: baseMinDist * 0.22, relaxed: false },
-    { tries: count * 350, margin: 0,                minDist: 0,                  relaxed: false },
-    { tries: count * 500, margin: 0,                minDist: 0,                  relaxed: true  }
+    // Phase 0：最優河谷／平原／低岸（含高度平緩與沿河引力）
+    { tries: count * 140, margin: baseMargin,        minDist: baseMinDist,        hCap: maxH,                             slCap: maxSlope,         allowCh: false, weight: true,  coast: hasCoast, relaxed: false },
+    // Phase 1：放寬點距與緩坡丘陵
+    { tries: count * 160, margin: baseMargin * 0.55, minDist: baseMinDist * 0.72, hCap: Math.min(0.76, maxH + 0.14),      slCap: maxSlope + 0.014, allowCh: false, weight: false, coast: hasCoast, relaxed: false },
+    // Phase 2：盆地／山腳保底（仍嚴格避開高山主脊與主河心）
+    { tries: count * 200, margin: baseMargin * 0.25, minDist: baseMinDist * 0.45, hCap: Math.min(0.84, maxH + 0.24),      slCap: 0.072,            allowCh: false, weight: false, coast: false,    relaxed: false },
+    // Phase 3：嚴禁上雪峰之安全收尾（板塊全域低地均勻重抽）
+    { tries: count * 420, margin: 0,                 minDist: baseMinDist * 0.22, hCap: 0.88,                             slCap: 0.082,            allowCh: false, weight: false, coast: false,    relaxed: true  },
+    // Phase 4：極端防卡死兜底（保證嚴格 2,278 守恆且 h <= 0.98）
+    { tries: count * 600, margin: 0,                 minDist: 0,                  hCap: 0.98,                             slCap: 0.25,             allowCh: true,  weight: false, coast: false,    relaxed: true  }
   ];
 
   for (let p = 0; p < phases.length && out.length < count; p++) {
     const ph = phases[p];
     for (let t = 0; t < ph.tries && out.length < count; t++) {
       const c = sampleCandidate(ph.relaxed);
-      if (tryAccept(c.x, c.y, ph.margin, ph.minDist)) {
+      if (tryAccept(c.x, c.y, ph.margin, ph.minDist, ph.hCap, ph.slCap, ph.allowCh, ph.weight, ph.coast)) {
         const dot = {
           nationId,
           pathIndex,
@@ -200,42 +305,42 @@ const PLATE_SPECS = [
   {
     nationId: 'empire', pathIndex: 2, target: 170,
     specs: [
-      { count: 22, mode: 'blob', cx: 322, cy: 468, sx: 7, sy: 6.5, minDist: 1.0, margin: 0.7, tag: 'kalmo' },
-      { count: 16, mode: 'blob', cx: 338, cy: 456, sx: 9, sy: 7.5, minDist: 1.2, margin: 0.8, tag: 'kalmo' },
-      { count: 28, mode: 'blob', cx: 407.2, cy: 437.8, sx: 11, sy: 10, minDist: 1.1, margin: 0.8, tag: 'dreva' },
-      { count: 20, mode: 'blob', cx: 416, cy: 422, sx: 10, sy: 10, minDist: 1.2, margin: 0.8, tag: 'dreva' },
+      { count: 26, mode: 'blob', cx: 324, cy: 466, sx: 6.5, sy: 6, minDist: 0.95, margin: 0.7, maxH: 0.42, riverAffinity: 0.5, tag: 'kalmo' },
+      { count: 16, mode: 'blob', cx: 340, cy: 454, sx: 8, sy: 7, minDist: 1.15, margin: 0.8, maxH: 0.42, riverAffinity: 0.75, tag: 'kalmo' },
+      { count: 30, mode: 'blob', cx: 407.2, cy: 436.0, sx: 10, sy: 9, minDist: 1.05, margin: 0.8, maxH: 0.42, riverAffinity: 0.85, tag: 'dreva' },
+      { count: 22, mode: 'blob', cx: 416, cy: 420, sx: 9.5, sy: 9, minDist: 1.15, margin: 0.8, maxH: 0.45, riverAffinity: 0.85, tag: 'dreva' },
       {
-        count: 66, mode: 'corridor',
-        pts: [[320, 470], [356, 452], [407, 438], [425, 412], [448, 378], [472, 370], [492, 360]],
-        sigma: 7.5, minDist: 1.35, margin: 0.8, tag: 'rail'
+        count: 60, mode: 'corridor',
+        pts: [[468, 370], [446, 382], [432, 412], [408, 434], [374, 448], [344, 458]],
+        sigma: 6.5, minDist: 1.25, margin: 0.75, maxH: 0.45, riverAffinity: 0.90, tag: 'rail'
       },
-      { count: 18, mode: 'uniform', bx0: 335, bx1: 468, by0: 365, by1: 495, minDist: 2.5, margin: 1.1, tag: 'rural' }
+      { count: 16, mode: 'uniform', bx0: 345, bx1: 458, by0: 376, by1: 492, minDist: 2.6, margin: 1.0, maxH: 0.42, riverAffinity: 0.65, tag: 'rural' }
     ]
   },
   {
     nationId: 'empire', pathIndex: 0, target: 135,
     specs: [
-      { count: 32, mode: 'blob', cx: 280, cy: 479, sx: 6.5, sy: 6, minDist: 0.9, margin: 0.6, tag: 'osviren' },
-      { count: 18, mode: 'blob', cx: 290, cy: 480, sx: 6, sy: 5.5, minDist: 0.95, margin: 0.6, tag: 'osviren' },
-      { count: 18, mode: 'blob', cx: 270, cy: 492, sx: 8, sy: 8, minDist: 1.05, margin: 0.7, tag: 'osviren' },
-      { count: 18, mode: 'blob', cx: 218, cy: 502, sx: 7, sy: 6.5, minDist: 1.0, margin: 0.6, tag: 'heland' },
-      { count: 10, mode: 'blob', cx: 206, cy: 503, sx: 6, sy: 6, minDist: 1.05, margin: 0.6, tag: 'heland' },
-      { count: 10, mode: 'blob', cx: 232, cy: 515, sx: 7.5, sy: 7, minDist: 1.1, margin: 0.7, tag: 'heland' },
-      { count: 12, mode: 'blob', cx: 262, cy: 520, sx: 9, sy: 10, minDist: 1.4, margin: 0.8, tag: 'eastcoast' },
-      { count: 10, mode: 'blob', cx: 268, cy: 555, sx: 9, sy: 9, minDist: 1.5, margin: 0.8, tag: 'eastcoast' },
-      { count: 7,  mode: 'blob', cx: 278, cy: 572, sx: 8, sy: 6, minDist: 1.4, margin: 0.8, tag: 'eastcoast' }
+      { count: 38, mode: 'blob', cx: 280, cy: 479, sx: 6.2, sy: 5.8, minDist: 0.88, margin: 0.6, maxH: 0.45, riverAffinity: 0, tag: 'osviren' },
+      { count: 22, mode: 'blob', cx: 290, cy: 480, sx: 5.8, sy: 5.2, minDist: 0.92, margin: 0.6, maxH: 0.45, riverAffinity: 0, tag: 'osviren' },
+      { count: 18, mode: 'blob', cx: 270, cy: 492, sx: 7.5, sy: 7, minDist: 1.0, margin: 0.65, maxH: 0.45, riverAffinity: 0, tag: 'osviren' },
+      { count: 18, mode: 'blob', cx: 218, cy: 502, sx: 6.5, sy: 6, minDist: 0.98, margin: 0.6, maxH: 0.45, riverAffinity: 0, tag: 'heland' },
+      { count: 12, mode: 'blob', cx: 206, cy: 503, sx: 5.8, sy: 5.5, minDist: 1.02, margin: 0.6, maxH: 0.45, riverAffinity: 0, tag: 'heland' },
+      { count: 10, mode: 'blob', cx: 232, cy: 515, sx: 7.5, sy: 7, minDist: 1.1, margin: 0.7, maxH: 0.45, riverAffinity: 0, tag: 'heland' },
+      { count: 8,  mode: 'blob', cx: 262, cy: 526, sx: 9, sy: 9, minDist: 1.6, margin: 0.8, maxH: 0.45, coastBand: { maxDist: 10 }, riverAffinity: 0, tag: 'eastcoast' },
+      { count: 6,  mode: 'blob', cx: 268, cy: 556, sx: 9, sy: 9, minDist: 1.7, margin: 0.8, maxH: 0.45, coastBand: { maxDist: 10 }, riverAffinity: 0, tag: 'eastcoast' },
+      { count: 3,  mode: 'blob', cx: 278, cy: 572, sx: 8, sy: 6, minDist: 1.6, margin: 0.8, maxH: 0.45, coastBand: { maxDist: 10 }, riverAffinity: 0, tag: 'eastcoast' }
     ]
   },
   {
     nationId: 'empire', pathIndex: 1, target: 12,
     specs: [
-      { count: 12, mode: 'blob', cx: 212, cy: 466, sx: 9, sy: 8, minDist: 1.6, margin: 0.8, tag: 'island' }
+      { count: 12, mode: 'blob', cx: 212, cy: 466, sx: 9, sy: 8, minDist: 1.6, margin: 0.8, maxH: 0.5, riverAffinity: 0, tag: 'island' }
     ]
   },
   {
     nationId: 'empire', pathIndex: 3, target: 3,
     specs: [
-      { count: 3, mode: 'blob', cx: 318, cy: 319, sx: 6, sy: 6, minDist: 2.0, margin: 0.8, tag: 'island' }
+      { count: 3, mode: 'blob', cx: 318, cy: 319, sx: 6, sy: 6, minDist: 2.0, margin: 0.8, maxH: 0.5, riverAffinity: 0, tag: 'island' }
     ]
   },
   {
@@ -244,250 +349,308 @@ const PLATE_SPECS = [
       {
         count: 95, mode: 'corridor',
         pts: [[242, 226], [276, 225], [312, 228], [342, 238], [366, 250]],
-        sigma: 7.0, minDist: 1.05, margin: 0.7, exclusions: EXCLUSIONS.empireWestMain, tag: 'molga-strait'
+        sigma: 6.5, minDist: 1.0, margin: 0.65, maxH: 0.48, riverAffinity: 0.65,
+        coastBand: { maxDist: 14 }, exclusions: EXCLUSIONS.empireWestMain, tag: 'molga-strait'
       },
       {
-        count: 40, mode: 'blob', cx: 360, cy: 246, sx: 9, sy: 7,
-        minDist: 0.95, margin: 0.6, exclusions: EXCLUSIONS.empireWestMain, tag: 'molga'
+        count: 40, mode: 'blob', cx: 360, cy: 246, sx: 8.5, sy: 6.8,
+        minDist: 0.92, margin: 0.6, maxH: 0.48, riverAffinity: 0.55,
+        exclusions: EXCLUSIONS.empireWestMain, tag: 'molga'
       },
       {
-        count: 55, mode: 'corridor',
-        pts: [[204, 276], [222, 302], [218, 334], [214, 364]],
-        sigma: 15, minDist: 1.8, margin: 1.0, exclusions: EXCLUSIONS.empireWestMain, tag: 'valley'
+        count: 58, mode: 'corridor',
+        pts: [[160, 342], [182, 344], [202, 354], [212, 368], [217, 381]],
+        sigma: 9.5, minDist: 1.45, margin: 0.8, maxH: 0.52, riverAffinity: 0.88,
+        exclusions: EXCLUSIONS.empireWestMain, tag: 'valley'
       },
       {
-        count: 40, mode: 'blob', cx: 190, cy: 315, sx: 24, sy: 22,
-        minDist: 2.2, margin: 1.0, exclusions: EXCLUSIONS.empireWestMain, tag: 'valley'
+        count: 30, mode: 'corridor',
+        pts: [[212, 272], [228, 304], [224, 338], [222, 364]],
+        sigma: 10.5, minDist: 1.65, margin: 0.9, maxH: 0.50, riverAffinity: 0.72,
+        exclusions: EXCLUSIONS.empireWestMain, tag: 'valley'
       },
       {
-        count: 28, mode: 'corridor',
-        pts: [[132, 280], [160, 284], [188, 282]],
-        sigma: 8, minDist: 1.7, margin: 0.8, exclusions: EXCLUSIONS.empireWestMain, tag: 'nw-coast'
+        count: 22, mode: 'corridor',
+        pts: [[132, 272], [160, 274], [190, 272]],
+        sigma: 6.5, minDist: 1.5, margin: 0.75, maxH: 0.46, coastBand: { maxDist: 12 },
+        exclusions: EXCLUSIONS.empireWestMain, tag: 'nw-coast'
       },
       {
-        count: 22, mode: 'blob', cx: 138, cy: 420, sx: 14, sy: 10,
-        minDist: 1.6, margin: 0.8, exclusions: EXCLUSIONS.empireWestMain, tag: 'south-port'
+        count: 25, mode: 'blob', cx: 140, cy: 422, sx: 14, sy: 10,
+        minDist: 1.5, margin: 0.75, maxH: 0.48, coastBand: { maxDist: 14 },
+        exclusions: EXCLUSIONS.empireWestMain, tag: 'south-port'
+      },
+      {
+        count: 10, mode: 'uniform', bx0: 170, bx1: 260, by0: 250, by1: 420,
+        minDist: 3.2, margin: 1.0, maxH: 0.46, riverAffinity: 0.65,
+        exclusions: EXCLUSIONS.empireWestMain, tag: 'valley'
       }
     ]
   },
 
-  // 2. 兩姑寺共和國（300 點：雙子星 180 + 工礦衛星鎮 75 + 丘陵農村 45）
+  // 2. 兩姑寺共和國（300 點：雙子星與白水界河超密帶 + 衛星工礦鎮 + 西界丘陵避脊）
   {
     nationId: 'lianggusi', pathIndex: 0, target: 300,
     specs: [
-      { count: 72, mode: 'blob', cx: 561, cy: 290, sx: 6.5, sy: 6.5, minDist: 0.78, margin: 0.5, tag: 'twin-erna' },
-      { count: 72, mode: 'blob', cx: 561, cy: 309, sx: 6.5, sy: 6.5, minDist: 0.78, margin: 0.5, tag: 'twin-yindong' },
+      { count: 76, mode: 'blob', cx: 561, cy: 290, sx: 6.2, sy: 6.2, minDist: 0.76, margin: 0.5, maxH: 0.36, riverAffinity: 0.55, tag: 'twin-erna' },
+      { count: 76, mode: 'blob', cx: 561, cy: 309, sx: 6.2, sy: 6.2, minDist: 0.76, margin: 0.5, maxH: 0.36, riverAffinity: 0.55, tag: 'twin-yindong' },
       {
-        count: 36, mode: 'corridor',
-        pts: [[562, 276], [560, 291], [561, 309], [561, 326]],
-        sigma: 4.8, minDist: 0.75, margin: 0.5, tag: 'twin-corridor'
+        count: 40, mode: 'corridor',
+        pts: [[562, 272], [560, 291], [561, 309], [561, 326]],
+        sigma: 4.5, minDist: 0.72, margin: 0.5, maxH: 0.36, riverAffinity: 0.75, tag: 'twin-corridor'
       },
-      { count: 18, mode: 'blob', cx: 546, cy: 336, sx: 6.5, sy: 6, minDist: 1.0, margin: 0.6, tag: 'satellite' },
-      { count: 17, mode: 'blob', cx: 555, cy: 330, sx: 6, sy: 6, minDist: 1.0, margin: 0.6, tag: 'satellite' },
-      { count: 15, mode: 'blob', cx: 532, cy: 342, sx: 7.5, sy: 7, minDist: 1.15, margin: 0.65, tag: 'satellite' },
-      { count: 13, mode: 'blob', cx: 542, cy: 354, sx: 7, sy: 6.5, minDist: 1.15, margin: 0.65, tag: 'satellite' },
-      { count: 12, mode: 'blob', cx: 520, cy: 342, sx: 8, sy: 7, minDist: 1.2, margin: 0.7, tag: 'satellite' },
-      { count: 45, mode: 'uniform', bx0: 496, bx1: 564, by0: 326, by1: 370, minDist: 1.5, margin: 0.7, tag: 'rural' }
+      { count: 18, mode: 'blob', cx: 546, cy: 336, sx: 6.5, sy: 6, minDist: 1.0, margin: 0.6, maxH: 0.38, riverAffinity: 0.3, tag: 'satellite' },
+      { count: 17, mode: 'blob', cx: 555, cy: 330, sx: 6, sy: 6, minDist: 1.0, margin: 0.6, maxH: 0.38, riverAffinity: 0.3, tag: 'satellite' },
+      { count: 15, mode: 'blob', cx: 532, cy: 342, sx: 7.5, sy: 7, minDist: 1.15, margin: 0.65, maxH: 0.38, riverAffinity: 0.3, tag: 'satellite' },
+      { count: 14, mode: 'blob', cx: 542, cy: 354, sx: 7, sy: 6.5, minDist: 1.15, margin: 0.65, maxH: 0.38, riverAffinity: 0.3, tag: 'satellite' },
+      { count: 14, mode: 'blob', cx: 520, cy: 342, sx: 8, sy: 7, minDist: 1.2, margin: 0.7, maxH: 0.38, riverAffinity: 0.3, tag: 'satellite' },
+      { count: 30, mode: 'uniform', bx0: 496, bx1: 564, by0: 326, by1: 370, minDist: 1.6, margin: 0.7, maxH: 0.36, riverAffinity: 0.4, tag: 'rural' }
     ]
   },
 
-  // 3. 農帕（280 點：東部瘴鱗／迷霧魔族隔離區嚴格留白）
+  // 3. 農帕（280 點：徹底避開東岸雲霧高山大峽谷主脊；改沿農帕中央大河谷＋東北濕地平原＋極東濱海窄岸帶）
   {
     nationId: 'nongpa', pathIndex: 0, target: 280,
     specs: [
       {
         count: 55, mode: 'blob', cx: 816, cy: 402, sx: 11, sy: 9.5,
-        minDist: 1.0, margin: 0.7, exclusions: EXCLUSIONS.nongpa, tag: 'sarato'
+        minDist: 1.0, margin: 0.7, maxH: 0.48, riverAffinity: 0.55,
+        exclusions: EXCLUSIONS.nongpa, tag: 'sarato'
       },
       {
-        count: 40, mode: 'corridor',
-        pts: [[792, 392], [818, 402], [852, 404], [876, 396]],
-        sigma: 9, minDist: 1.25, margin: 0.8, exclusions: EXCLUSIONS.nongpa, tag: 'sarato-corridor'
+        count: 63, mode: 'corridor',
+        pts: [[818, 348], [846, 368], [868, 396], [882, 424], [892, 452], [892, 492]],
+        sigma: 9.0, minDist: 1.15, margin: 0.75, maxH: 0.48, riverAffinity: 0.90,
+        exclusions: EXCLUSIONS.nongpa, tag: 'sarato-corridor'
       },
       {
-        count: 85, mode: 'corridor',
-        pts: [[904, 242], [920, 276], [932, 312], [944, 346]],
-        sigma: 9, minDist: 1.25, margin: 0.8, exclusions: EXCLUSIONS.nongpa, tag: 'east-crescent'
+        count: 72, mode: 'corridor',
+        pts: [[796, 226], [834, 232], [868, 230], [895, 220], [920, 240]],
+        sigma: 10.5, minDist: 1.45, margin: 0.85, maxH: 0.48, riverAffinity: 0.82,
+        exclusions: EXCLUSIONS.nongpa, tag: 'ne-plain'
       },
       {
-        count: 55, mode: 'corridor',
-        pts: [[794, 222], [842, 232], [888, 238], [914, 252]],
-        sigma: 12, minDist: 1.65, margin: 0.9, exclusions: EXCLUSIONS.nongpa, tag: 'ne-plain'
+        count: 62, mode: 'corridor',
+        pts: [[942, 248], [964, 286], [974, 326], [976, 368], [968, 412]],
+        sigma: 7.5, minDist: 1.15, margin: 0.7, maxH: 0.54, maxSlope: 0.052,
+        coastBand: { maxDist: 14 }, riverAffinity: 0.3,
+        exclusions: EXCLUSIONS.nongpa, tag: 'east-crescent'
       },
       {
-        count: 20, mode: 'blob', cx: 894, cy: 446, sx: 10, sy: 9,
-        minDist: 1.4, margin: 0.8, exclusions: EXCLUSIONS.nongpa, tag: 'se-coast'
+        count: 18, mode: 'blob', cx: 908, cy: 454, sx: 11, sy: 8,
+        minDist: 1.35, margin: 0.75, maxH: 0.48, riverAffinity: 0.85,
+        exclusions: EXCLUSIONS.nongpa, tag: 'se-coast'
       },
       {
-        count: 15, mode: 'blob', cx: 922, cy: 444, sx: 9, sy: 8,
-        minDist: 1.4, margin: 0.8, exclusions: EXCLUSIONS.nongpa, tag: 'se-coast'
-      },
-      {
-        count: 10, mode: 'blob', cx: 888, cy: 486, sx: 9, sy: 10,
-        minDist: 1.5, margin: 0.8, exclusions: EXCLUSIONS.nongpa, tag: 'se-coast'
+        count: 10, mode: 'blob', cx: 888, cy: 486, sx: 9, sy: 9,
+        minDist: 1.45, margin: 0.75, maxH: 0.48, coastBand: { maxDist: 12 }, riverAffinity: 0.8,
+        exclusions: EXCLUSIONS.nongpa, tag: 'se-coast'
       }
     ]
   },
 
-  // 4. 希洛蒂納（250 點：西端塞菲爾峽谷團塊 40 點 + 阿爾維亞與南部河谷）
+  // 4. 希洛蒂納（250 點：徹底避開南緣山牆與風息魔金主峰脊；改貼極南濱海窄岸＋北側河谷＋塞菲爾／阿爾維亞低地）
   {
     nationId: 'hilotina', pathIndex: 0, target: 250,
     specs: [
       {
-        count: 40, mode: 'blob', cx: 488.7, cy: 395.7, sx: 9.5, sy: 8.5,
-        minDist: 1.05, margin: 0.7, filter: (x) => x <= 515, tag: 'sefir'
-      },
-      { count: 55, mode: 'blob', cx: 560.8, cy: 374.2, sx: 14, sy: 11, minDist: 1.2, margin: 0.8, tag: 'alvia' },
-      { count: 35, mode: 'blob', cx: 574, cy: 360, sx: 11, sy: 10, minDist: 1.3, margin: 0.9, tag: 'ne-wing' },
-      {
-        count: 90, mode: 'corridor',
-        pts: [[522, 412], [560, 420], [602, 410], [620, 390]],
-        sigma: 9, minDist: 1.25, margin: 0.8, tag: 'south-valley'
-      },
-      { count: 30, mode: 'uniform', bx0: 515, bx1: 625, by0: 355, by1: 425, minDist: 2.2, margin: 1.0, tag: 'highland' }
-    ]
-  },
-
-  // 5. 艾達旦聯邦（220 點：極北冰原與針葉林魔族區嚴格留白）
-  {
-    nationId: 'federation', pathIndex: 0, target: 220,
-    specs: [
-      {
-        count: 105, mode: 'corridor',
-        pts: [[358, 166], [368, 196], [366, 224], [340, 222], [305, 204]],
-        sigma: 8, minDist: 1.05, margin: 0.7, exclusions: EXCLUSIONS.federation, tag: 'se-strait'
+        count: 42, mode: 'blob', cx: 484, cy: 396, sx: 9.0, sy: 8.5,
+        minDist: 1.0, margin: 0.65, maxH: 0.72, maxSlope: 0.068, riverAffinity: 0.35,
+        filter: (x) => x <= 512, tag: 'sefir'
       },
       {
-        count: 45, mode: 'blob', cx: 167, cy: 250, sx: 14, sy: 10,
-        minDist: 1.15, margin: 0.7, exclusions: EXCLUSIONS.federation, tag: 'verendan'
+        count: 62, mode: 'blob', cx: 560.8, cy: 372, sx: 13.5, sy: 10,
+        minDist: 1.15, margin: 0.75, maxH: 0.62, maxSlope: 0.060, riverAffinity: 0.78, tag: 'alvia'
       },
       {
-        count: 45, mode: 'corridor',
-        pts: [[76, 225], [126, 238], [168, 250], [205, 248]],
-        sigma: 9, minDist: 1.35, margin: 0.75, exclusions: EXCLUSIONS.federation, tag: 'sw-bay'
+        count: 36, mode: 'blob', cx: 576, cy: 358, sx: 10.5, sy: 9.5,
+        minDist: 1.25, margin: 0.8, maxH: 0.56, riverAffinity: 0.82, tag: 'ne-wing'
       },
       {
-        count: 25, mode: 'uniform', bx0: 70, bx1: 360, by0: 152, by1: 258,
-        minDist: 4.5, margin: 1.2, exclusions: EXCLUSIONS.federation, tag: 'inland'
+        count: 86, mode: 'corridor',
+        pts: [[506, 422], [542, 434], [582, 428], [616, 412]],
+        sigma: 6.0, minDist: 1.1, margin: 0.65, maxH: 0.58, maxSlope: 0.055,
+        coastBand: { maxDist: 12 }, riverAffinity: 0.45, tag: 'south-valley'
+      },
+      {
+        count: 24, mode: 'blob', cx: 610, cy: 390, sx: 11, sy: 9,
+        minDist: 1.5, margin: 0.75, maxH: 0.52, riverAffinity: 0.85, tag: 'highland'
       }
     ]
   },
 
-  // 6. 維提方亞（180 點：索菲維亞與西側濃密走廊 + 中南部城鎮）
+  // 5. 艾達旦聯邦（220 點：徹底避開北極弧雪脊；緊貼東南海峽低岸＋維倫丹冰川主河谷與西南灣）
+  {
+    nationId: 'federation', pathIndex: 0, target: 220,
+    specs: [
+      {
+        count: 98, mode: 'corridor',
+        pts: [[372, 198], [366, 224], [338, 222], [306, 204], [278, 200]],
+        sigma: 6.0, minDist: 1.0, margin: 0.65, maxH: 0.48, maxSlope: 0.048,
+        coastBand: { maxDist: 12 }, riverAffinity: 0.55,
+        exclusions: EXCLUSIONS.federation, tag: 'se-strait'
+      },
+      {
+        count: 48, mode: 'blob', cx: 168, cy: 250, sx: 13.5, sy: 9.5,
+        minDist: 1.1, margin: 0.7, maxH: 0.48, riverAffinity: 0.85,
+        exclusions: EXCLUSIONS.federation, tag: 'verendan'
+      },
+      {
+        count: 46, mode: 'corridor',
+        pts: [[76, 226], [126, 238], [168, 250], [202, 248]],
+        sigma: 7.5, minDist: 1.3, margin: 0.7, maxH: 0.48,
+        coastBand: { maxDist: 14 }, riverAffinity: 0.75,
+        exclusions: EXCLUSIONS.federation, tag: 'sw-bay'
+      },
+      {
+        count: 16, mode: 'corridor',
+        pts: [[298, 156], [308, 184], [313, 214]],
+        sigma: 6.5, minDist: 1.5, margin: 0.75, maxH: 0.52, riverAffinity: 0.88,
+        exclusions: EXCLUSIONS.federation, tag: 'inland'
+      },
+      {
+        count: 12, mode: 'uniform', bx0: 76, bx1: 356, by0: 158, by1: 252,
+        minDist: 4.5, margin: 1.1, maxH: 0.42, riverAffinity: 0.65,
+        exclusions: EXCLUSIONS.federation, tag: 'inland'
+      }
+    ]
+  },
+
+  // 6. 維提方亞（180 點：沿索菲維亞—黑泉大河與黑泉東支樹枝狀聚落 + 中南部盆地城鎮）
   {
     nationId: 'vitifania', pathIndex: 0, target: 180,
     specs: [
-      { count: 55, mode: 'blob', cx: 606, cy: 340.1, sx: 13, sy: 12, minDist: 1.05, margin: 0.7, tag: 'sofiavia' },
+      { count: 55, mode: 'blob', cx: 606, cy: 340.1, sx: 12.5, sy: 11.5, minDist: 1.0, margin: 0.7, maxH: 0.42, riverAffinity: 0.85, tag: 'sofiavia' },
       {
-        count: 50, mode: 'corridor',
-        pts: [[580, 282], [588, 308], [598, 334], [615, 356]],
-        sigma: 9, minDist: 1.2, margin: 0.75, tag: 'west-corridor'
+        count: 60, mode: 'corridor',
+        pts: [[664, 337], [632, 340], [608, 343], [594, 354], [598, 376], [616, 396]],
+        sigma: 8.5, minDist: 1.15, margin: 0.7, maxH: 0.42, riverAffinity: 0.88, tag: 'west-corridor'
       },
-      { count: 22, mode: 'blob', cx: 645, cy: 326, sx: 12, sy: 10, minDist: 1.5, margin: 0.85, tag: 'town' },
-      { count: 20, mode: 'blob', cx: 656, cy: 366, sx: 12, sy: 10, minDist: 1.5, margin: 0.85, tag: 'town' },
-      { count: 18, mode: 'blob', cx: 656, cy: 398, sx: 11, sy: 9, minDist: 1.5, margin: 0.85, tag: 'town' },
-      { count: 15, mode: 'blob', cx: 676, cy: 316, sx: 10, sy: 9, minDist: 1.6, margin: 0.85, tag: 'town' }
+      { count: 18, mode: 'blob', cx: 645, cy: 326, sx: 12, sy: 10, minDist: 1.45, margin: 0.8, maxH: 0.40, riverAffinity: 0.70, tag: 'town' },
+      { count: 18, mode: 'blob', cx: 656, cy: 368, sx: 12, sy: 10, minDist: 1.45, margin: 0.8, maxH: 0.40, riverAffinity: 0.80, tag: 'town' },
+      { count: 16, mode: 'blob', cx: 656, cy: 398, sx: 11, sy: 9, minDist: 1.5, margin: 0.8, maxH: 0.40, riverAffinity: 0.75, tag: 'town' },
+      { count: 13, mode: 'blob', cx: 676, cy: 324, sx: 10, sy: 9, minDist: 1.6, margin: 0.8, maxH: 0.40, riverAffinity: 0.75, tag: 'town' }
     ]
   },
 
-  // 7. 黎萊弗（160 點：奧斯萊文海岬 + 黑土農耕平原）
+  // 7. 黎萊弗（160 點：奧斯萊文海岬 + 沿白水界河與黑土北支農耕平原）
   {
     nationId: 'rilef', pathIndex: 0, target: 160,
     specs: [
-      { count: 25, mode: 'blob', cx: 566, cy: 256, sx: 9, sy: 7, minDist: 1.0, margin: 0.65, tag: 'oslaiwen' },
-      { count: 20, mode: 'blob', cx: 588, cy: 264, sx: 10, sy: 8, minDist: 1.1, margin: 0.7, tag: 'oslaiwen' },
-      { count: 30, mode: 'blob', cx: 616, cy: 266, sx: 11, sy: 9, minDist: 1.35, margin: 0.75, tag: 'granary' },
-      { count: 30, mode: 'blob', cx: 648, cy: 252, sx: 12, sy: 10, minDist: 1.35, margin: 0.75, tag: 'granary' },
-      { count: 22, mode: 'blob', cx: 678, cy: 264, sx: 11, sy: 9, minDist: 1.45, margin: 0.8, tag: 'granary' },
-      { count: 18, mode: 'blob', cx: 654, cy: 224, sx: 10, sy: 9, minDist: 1.5, margin: 0.8, tag: 'granary' },
-      { count: 15, mode: 'uniform', bx0: 565, bx1: 696, by0: 212, by1: 288, minDist: 2.0, margin: 0.85, tag: 'granary' }
+      { count: 25, mode: 'blob', cx: 566, cy: 256, sx: 9, sy: 7, minDist: 1.0, margin: 0.65, maxH: 0.45, riverAffinity: 0.75, tag: 'oslaiwen' },
+      { count: 22, mode: 'blob', cx: 588, cy: 263, sx: 9.5, sy: 7.5, minDist: 1.05, margin: 0.7, maxH: 0.45, riverAffinity: 0.82, tag: 'oslaiwen' },
+      {
+        count: 58, mode: 'corridor',
+        pts: [[688, 250], [660, 252], [630, 260], [604, 264]],
+        sigma: 8.5, minDist: 1.25, margin: 0.75, maxH: 0.45, riverAffinity: 0.85, tag: 'granary'
+      },
+      {
+        count: 25, mode: 'corridor',
+        pts: [[692, 216], [672, 224], [650, 238], [630, 260]],
+        sigma: 8.0, minDist: 1.35, margin: 0.75, maxH: 0.45, riverAffinity: 0.85, tag: 'granary'
+      },
+      { count: 16, mode: 'blob', cx: 678, cy: 264, sx: 11, sy: 9, minDist: 1.45, margin: 0.8, maxH: 0.45, riverAffinity: 0.75, tag: 'granary' },
+      { count: 14, mode: 'uniform', bx0: 565, bx1: 696, by0: 212, by1: 288, minDist: 2.0, margin: 0.85, maxH: 0.45, riverAffinity: 0.75, tag: 'granary' }
     ]
   },
 
-  // 8. 安薩思（60 點）
+  // 8. 安薩思（60 點：徹底避開中央磐岩要塞脊；改聚西北阿爾卡盆地＋北崖溪＋索菲維亞上游谷）
   {
     nationId: 'ansas', pathIndex: 0, target: 60,
     specs: [
-      { count: 30, mode: 'blob', cx: 712.7, cy: 311.8, sx: 10, sy: 10, minDist: 1.3, margin: 0.8, tag: 'alka' },
-      { count: 18, mode: 'blob', cx: 728, cy: 346, sx: 11, sy: 11, minDist: 1.6, margin: 0.9, tag: 'valley' },
-      { count: 12, mode: 'blob', cx: 748, cy: 336, sx: 10, sy: 10, minDist: 1.7, margin: 0.9, tag: 'valley' }
+      { count: 24, mode: 'blob', cx: 712.7, cy: 311.8, sx: 9.5, sy: 9.5, minDist: 1.2, margin: 0.75, maxH: 0.64, maxSlope: 0.062, riverAffinity: 0.80, tag: 'alka' },
+      {
+        count: 18, mode: 'corridor',
+        pts: [[718, 294], [692, 310], [674, 332]],
+        sigma: 6.5, minDist: 1.4, margin: 0.8, maxH: 0.60, riverAffinity: 0.88, tag: 'valley'
+      },
+      {
+        count: 18, mode: 'corridor',
+        pts: [[756, 326], [768, 344], [764, 376]],
+        sigma: 7.0, minDist: 1.5, margin: 0.8, maxH: 0.64, maxSlope: 0.062, riverAffinity: 0.82, tag: 'valley'
+      }
     ]
   },
 
-  // 9. 南班時（50 點）
+  // 9. 南班時（50 點：徹底避開中央雙雪脊；聚於西側卡爾斯谷地＋南班時南支河谷）
   {
     nationId: 'nanbanshi', pathIndex: 0, target: 50,
     specs: [
-      { count: 22, mode: 'blob', cx: 734.3, cy: 273.1, sx: 10, sy: 9, minDist: 1.35, margin: 0.8, tag: 'kals' },
-      { count: 16, mode: 'blob', cx: 768, cy: 268, sx: 11, sy: 10, minDist: 1.6, margin: 0.9, tag: 'valley' },
-      { count: 12, mode: 'blob', cx: 808, cy: 276, sx: 11, sy: 9, minDist: 1.7, margin: 0.9, tag: 'valley' }
+      { count: 28, mode: 'blob', cx: 734.3, cy: 273.1, sx: 10, sy: 9, minDist: 1.3, margin: 0.75, maxH: 0.58, riverAffinity: 0.78, tag: 'kals' },
+      {
+        count: 22, mode: 'corridor',
+        pts: [[796, 266], [818, 286], [828, 296]],
+        sigma: 7.5, minDist: 1.45, margin: 0.8, maxH: 0.58, riverAffinity: 0.85, tag: 'valley'
+      }
     ]
   },
 
-  // 10. 俄尼西亞（50 點：西俄 11 點 + 維亞特與南方河谷／鐵路帶 39 點，極北凍土留白 y >= 134）
+  // 10. 俄尼西亞（50 點：沿維亞特北河與東西凍溪、西俄谷地，極北凍土脊留白 y >= 134）
   {
     nationId: 'russ', pathIndex: 0, target: 50,
     specs: [
-      { count: 6,  mode: 'blob', cx: 695, cy: 210, sx: 10, sy: 10, minDist: 1.7, margin: 0.9, exclusions: EXCLUSIONS.russ, tag: 'west-russ' },
-      { count: 5,  mode: 'blob', cx: 682, cy: 176, sx: 10, sy: 10, minDist: 1.7, margin: 0.9, exclusions: EXCLUSIONS.russ, tag: 'west-russ' },
-      { count: 16, mode: 'blob', cx: 798, cy: 156, sx: 12, sy: 9,  minDist: 1.5, margin: 0.85, exclusions: EXCLUSIONS.russ, tag: 'vyat' },
-      { count: 12, mode: 'blob', cx: 822, cy: 166, sx: 11, sy: 10, minDist: 1.6, margin: 0.85, exclusions: EXCLUSIONS.russ, tag: 'vyat' },
-      { count: 5,  mode: 'blob', cx: 844, cy: 188, sx: 9,  sy: 8,  minDist: 1.7, margin: 0.85, exclusions: EXCLUSIONS.russ, tag: 'vyat' },
-      { count: 6,  mode: 'blob', cx: 725, cy: 224, sx: 8,  sy: 8,  minDist: 1.6, margin: 0.85, exclusions: EXCLUSIONS.russ, tag: 'vyat' }
+      { count: 6,  mode: 'blob', cx: 695, cy: 210, sx: 10, sy: 10, minDist: 1.7, margin: 0.9, maxH: 0.55, riverAffinity: 0.75, exclusions: EXCLUSIONS.russ, tag: 'west-russ' },
+      { count: 5,  mode: 'blob', cx: 684, cy: 196, sx: 9, sy: 9, minDist: 1.7, margin: 0.9, maxH: 0.55, riverAffinity: 0.75, exclusions: EXCLUSIONS.russ, tag: 'west-russ' },
+      {
+        count: 28, mode: 'corridor',
+        pts: [[746, 198], [766, 178], [778, 156], [784, 138]],
+        sigma: 9.0, minDist: 1.4, margin: 0.8, maxH: 0.55, riverAffinity: 0.88, exclusions: EXCLUSIONS.russ, tag: 'vyat'
+      },
+      { count: 5,  mode: 'blob', cx: 822, cy: 174, sx: 9, sy: 8, minDist: 1.6, margin: 0.85, maxH: 0.55, riverAffinity: 0.85, exclusions: EXCLUSIONS.russ, tag: 'vyat' },
+      { count: 6,  mode: 'blob', cx: 725, cy: 224, sx: 8, sy: 8, minDist: 1.6, margin: 0.85, maxH: 0.52, riverAffinity: 0.82, exclusions: EXCLUSIONS.russ, tag: 'vyat' }
     ]
   },
 
-  // 11. 烏利克地（40 點）
+  // 11. 烏利克地（40 點：克萊佩與中央大河谷＋東北平地，避開西側高台）
   {
     nationId: 'ulikedi', pathIndex: 0, target: 40,
     specs: [
-      { count: 22, mode: 'blob', cx: 818.2, cy: 375.4, sx: 10, sy: 9, minDist: 1.4, margin: 0.8, tag: 'klaiped' },
-      { count: 10, mode: 'blob', cx: 802, cy: 328, sx: 10, sy: 9, minDist: 1.7, margin: 0.9, tag: 'corridor' },
-      { count: 8,  mode: 'blob', cx: 866, cy: 348, sx: 11, sy: 10, minDist: 1.8, margin: 0.9, tag: 'corridor' }
+      { count: 26, mode: 'blob', cx: 818.2, cy: 375.4, sx: 10.5, sy: 9, minDist: 1.35, margin: 0.75, maxH: 0.45, riverAffinity: 0.80, tag: 'klaiped' },
+      { count: 14, mode: 'blob', cx: 862, cy: 356, sx: 10.5, sy: 9, minDist: 1.6, margin: 0.8, maxH: 0.45, riverAffinity: 0.85, tag: 'corridor' }
     ]
   },
 
-  // 12. 尚旺脫（40 點）
+  // 12. 尚旺脫（40 點：塞萬與索菲維亞河口＋南河河口與極南岸線，內陸留白）
   {
     nationId: 'shangwangtuo', pathIndex: 0, target: 40,
     specs: [
-      { count: 22, mode: 'blob', cx: 648.8, cy: 426.4, sx: 9, sy: 8, minDist: 1.35, margin: 0.8, tag: 'sewan' },
-      { count: 10, mode: 'blob', cx: 686, cy: 516, sx: 12, sy: 7, minDist: 1.8, margin: 0.85, tag: 'south-port' },
-      { count: 8,  mode: 'blob', cx: 760, cy: 514, sx: 12, sy: 7, minDist: 1.8, margin: 0.85, tag: 'south-port' }
+      { count: 22, mode: 'blob', cx: 648.8, cy: 426.4, sx: 9, sy: 8, minDist: 1.35, margin: 0.8, maxH: 0.45, riverAffinity: 0.88, tag: 'sewan' },
+      { count: 10, mode: 'blob', cx: 722, cy: 512, sx: 11, sy: 7, minDist: 1.6, margin: 0.8, maxH: 0.45, coastBand: { maxDist: 14 }, riverAffinity: 0.85, tag: 'south-port' },
+      { count: 8,  mode: 'blob', cx: 762, cy: 514, sx: 12, sy: 7, minDist: 1.7, margin: 0.8, maxH: 0.45, coastBand: { maxDist: 14 }, riverAffinity: 0.4, tag: 'south-port' }
     ]
   },
 
-  // 13. 格什（20 點）
+  // 13. 格什（20 點：西側霍爾格低谷與緩坡，避開雪脊）
   {
     nationId: 'gesh', pathIndex: 0, target: 20,
     specs: [
-      { count: 12, mode: 'blob', cx: 686.5, cy: 99.1, sx: 7, sy: 6, minDist: 1.4, margin: 0.7, tag: 'holg' },
-      { count: 8,  mode: 'blob', cx: 716, cy: 108, sx: 11, sy: 7, minDist: 1.7, margin: 0.8, tag: 'pass' }
+      { count: 14, mode: 'blob', cx: 686.5, cy: 99.1, sx: 6.5, sy: 5.5, minDist: 1.3, margin: 0.7, maxH: 0.62, riverAffinity: 0.4, tag: 'holg' },
+      { count: 6,  mode: 'blob', cx: 696, cy: 114, sx: 8, sy: 6, minDist: 1.5, margin: 0.75, maxH: 0.62, riverAffinity: 0.4, tag: 'pass' }
     ]
   },
 
-  // 14. 然安（20 點）
+  // 14. 然安（20 點：南岸馬爾維港灣與島岸）
   {
     nationId: 'ranan', pathIndex: 0, target: 20,
     specs: [
-      { count: 12, mode: 'blob', cx: 812.4, cy: 546.6, sx: 8, sy: 6, minDist: 1.4, margin: 0.7, tag: 'malvi' },
-      { count: 8,  mode: 'blob', cx: 845, cy: 526, sx: 11, sy: 8, minDist: 1.7, margin: 0.8, tag: 'archipelago' }
+      { count: 12, mode: 'blob', cx: 812.4, cy: 546.6, sx: 8, sy: 6, minDist: 1.4, margin: 0.7, maxH: 0.45, coastBand: { maxDist: 10 }, riverAffinity: 0.3, tag: 'malvi' },
+      { count: 8,  mode: 'blob', cx: 845, cy: 526, sx: 11, sy: 8, minDist: 1.7, margin: 0.8, maxH: 0.45, coastBand: { maxDist: 10 }, riverAffinity: 0.3, tag: 'archipelago' }
     ]
   },
 
-  // 15. 花加（5 點：緊貼瓦萊恩周邊）
+  // 15. 花加（5 點：沿花加南河下游與瓦萊恩）
   {
     nationId: 'huajia', pathIndex: 0, target: 5,
     specs: [
-      { count: 5, mode: 'blob', cx: 802.6, cy: 475.4, sx: 4.8, sy: 4.8, minDist: 1.8, margin: 0.7, tag: 'valen' }
+      { count: 5, mode: 'blob', cx: 800.0, cy: 472.0, sx: 5.2, sy: 5.2, minDist: 1.6, margin: 0.7, maxH: 0.45, riverAffinity: 0.90, tag: 'valen' }
     ]
   },
 
-  // 16. 胡澎（3 點：緊貼維羅特周邊）
+  // 16. 胡澎（3 點：緊貼維羅特低地）
   {
     nationId: 'hupeng', pathIndex: 0, target: 3,
     specs: [
-      { count: 3, mode: 'blob', cx: 857.6, cy: 485.2, sx: 4.5, sy: 4.5, minDist: 1.8, margin: 0.7, tag: 'virot' }
+      { count: 3, mode: 'blob', cx: 857.6, cy: 485.2, sx: 4.5, sy: 4.5, minDist: 1.8, margin: 0.7, maxH: 0.45, riverAffinity: 0.4, tag: 'virot' }
     ]
   }
 ];
@@ -570,15 +733,27 @@ function weightedPick(dots, k, weightFn, rng) {
 
 // 建立全圖 2,278 顆紫點並指派空間與階段連動的 600 顆 deathMonth
 function buildPopDots() {
+  const riverPoints = getAllRiverSamplePoints();
+  const terrainSampler = createTerrainHeightSampler(
+    NATION_POLYGONS,
+    CITIES_DATA,
+    PARSED_RAILWAYS,
+    PARSED_RESOURCES,
+    PARSED_BATTLES,
+    riverPoints
+  );
+  const riverIndex = buildRiverSpatialIndex(riverPoints, 12);
+  const env = { terrainSampler, riverIndex };
+
   const allDots = [];
   const dotsByNation = {};
   const dotsByPlate = {};
 
   for (const group of PLATE_SPECS) {
-    const rng = mulberry32(hashSeed(`popdots-v2.2:${group.nationId}:${group.pathIndex}`));
+    const rng = mulberry32(hashSeed(`popdots-v7.6:${group.nationId}:${group.pathIndex}`));
     const shared = [];
     for (const spec of group.specs) {
-      const generated = generateDotsForSpec(group.nationId, group.pathIndex, spec.count, spec, rng, shared);
+      const generated = generateDotsForSpec(group.nationId, group.pathIndex, spec.count, spec, rng, shared, env);
       allDots.push(...generated);
     }
     if (!dotsByNation[group.nationId]) dotsByNation[group.nationId] = [];
