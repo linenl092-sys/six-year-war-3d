@@ -2638,6 +2638,7 @@ export class WarSandtableScene {
       this.cameraAnim = null;
       this.tourDrift = null;
       this.isOrbitDragging = true;
+      this.renderer.domElement.style.cursor = 'grabbing';
       this.callbacks.onUserCameraControl?.();
       if (this.hovered) {
         this.hovered = null;
@@ -2653,6 +2654,7 @@ export class WarSandtableScene {
 
   bindEvents() {
     const dom = this.renderer.domElement;
+    this._suppressContextMenuUntil = 0;
 
     this.onResize = () => {
       if (this.disposed) return;
@@ -2748,11 +2750,17 @@ export class WarSandtableScene {
 
     this.onPointerDown = (e) => {
       if (e.target !== dom) return;
-      this.activePointers.add(e.pointerId);
-      if (this.activePointers.size > 1) {
-        this.wasMultiTouch = true;
-        this.pointerDownPos = null;
-        return;
+      if (e.pointerType === 'mouse') {
+        this.activePointers.clear();
+        this.wasMultiTouch = false;
+        this.activePointers.add(e.pointerId);
+      } else {
+        this.activePointers.add(e.pointerId);
+        if (this.activePointers.size > 1) {
+          this.wasMultiTouch = true;
+          this.pointerDownPos = null;
+          return;
+        }
       }
       if (e.button === 0 || e.pointerType === 'touch') {
         this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -2760,6 +2768,7 @@ export class WarSandtableScene {
       } else if (e.button === 2) {
         this.rightDownPos = { x: e.clientX, y: e.clientY };
         this.rightDownMoved = false;
+        this._suppressContextMenuUntil = performance.now() + 600;
       }
     };
 
@@ -2851,11 +2860,65 @@ export class WarSandtableScene {
       }
     };
 
+    // 跨 HUD 拖曳／失焦防護：避免右鍵拖出畫布後彈出右鍵選單或殘留指標狀態
+    this.onWindowPointerMove = (e) => {
+      if (this.rightDownPos) {
+        const dr = Math.hypot(
+          e.clientX - this.rightDownPos.x,
+          e.clientY - this.rightDownPos.y
+        );
+        if (dr > 6) {
+          this.rightDownMoved = true;
+          this._suppressContextMenuUntil = performance.now() + 600;
+        }
+      }
+    };
+
+    this.onWindowContextMenu = (e) => {
+      if (
+        e.target === dom ||
+        this.rightDownPos ||
+        this.isOrbitDragging ||
+        performance.now() < this._suppressContextMenuUntil
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    this.onWindowPointerEnd = (e) => {
+      if (e.target === dom) return;
+      if (this.rightDownPos && (e.button === 2 || this.rightDownMoved)) {
+        this._suppressContextMenuUntil = performance.now() + 450;
+      }
+      this.activePointers.delete(e.pointerId);
+      if (e.pointerType === 'mouse' || this.activePointers.size === 0) {
+        this.activePointers.clear();
+        this.wasMultiTouch = false;
+        this.pointerDownPos = null;
+        this.rightDownPos = null;
+        this.isOrbitDragging = false;
+      }
+    };
+
+    this.onWindowBlur = () => {
+      this.activePointers.clear();
+      this.wasMultiTouch = false;
+      this.pointerDownPos = null;
+      this.rightDownPos = null;
+      this.isOrbitDragging = false;
+      dom.style.cursor = 'grab';
+    };
+
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('pointercancel', this.onPointerCancel);
     dom.addEventListener('pointerleave', this.onPointerLeave);
+    window.addEventListener('pointermove', this.onWindowPointerMove);
+    window.addEventListener('pointerup', this.onWindowPointerEnd);
+    window.addEventListener('pointercancel', this.onWindowPointerEnd);
+    window.addEventListener('contextmenu', this.onWindowContextMenu, true);
+    window.addEventListener('blur', this.onWindowBlur);
   }
 
   pickInteractive() {
@@ -6518,6 +6581,11 @@ export class WarSandtableScene {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('pointermove', this.onWindowPointerMove);
+    window.removeEventListener('pointerup', this.onWindowPointerEnd);
+    window.removeEventListener('pointercancel', this.onWindowPointerEnd);
+    window.removeEventListener('contextmenu', this.onWindowContextMenu, true);
+    window.removeEventListener('blur', this.onWindowBlur);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('pointerdown', this.onPointerDown);

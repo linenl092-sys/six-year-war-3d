@@ -371,11 +371,13 @@ body {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+  pointer-events: none;
 }
 
 .view-buttons {
   display: flex;
   gap: 6px;
+  pointer-events: auto;
 }
 
 .ctrl-btn {
@@ -426,6 +428,7 @@ body {
   padding: 10px 12px;
   max-height: calc(100vh - var(--dock-h) - 86px);
   overflow-y: auto;
+  pointer-events: auto;
 }
 
 /* 頂部中央地圖濾鏡模式切換條 */
@@ -1888,7 +1891,9 @@ body {
 body.story-tour-active #timeline-dock,
 body.story-tour-active #map-mode-bar,
 body.story-tour-active .controls-hint,
-body.story-tour-active #hud-controls {
+body.story-tour-active #hud-controls,
+body.story-tour-active #hud-controls .view-buttons,
+body.story-tour-active #layers-panel {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;

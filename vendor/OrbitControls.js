@@ -451,6 +451,12 @@ class OrbitControls extends Controls {
 
 		this._interceptControlDown = interceptControlDown.bind( this );
 		this._interceptControlUp = interceptControlUp.bind( this );
+		this._onWindowBlur = this._resetPointers.bind( this );
+		this._onVisibilityChange = () => {
+
+			if ( this.domElement.ownerDocument.hidden ) this._resetPointers();
+
+		};
 
 		//
 
@@ -503,6 +509,8 @@ class OrbitControls extends Controls {
 		this.domElement.addEventListener( 'wheel', this._onMouseWheel, { passive: false } );
 
 		this.domElement.ownerDocument.addEventListener( 'keydown', this._interceptControlDown, { passive: true, capture: true } );
+		this.domElement.ownerDocument.defaultView?.addEventListener( 'blur', this._onWindowBlur );
+		this.domElement.ownerDocument.addEventListener( 'visibilitychange', this._onVisibilityChange );
 
 		this.domElement.style.touchAction = 'none'; // Disable touch scroll
 
@@ -515,6 +523,7 @@ class OrbitControls extends Controls {
 		this.domElement.removeEventListener( 'pointerdown', this._onPointerDown );
 		this.domElement.ownerDocument.removeEventListener( 'pointermove', this._onPointerMove );
 		this.domElement.ownerDocument.removeEventListener( 'pointerup', this._onPointerUp );
+		this.domElement.ownerDocument.removeEventListener( 'pointercancel', this._onPointerUp );
 		this.domElement.removeEventListener( 'pointercancel', this._onPointerUp );
 
 		this.domElement.removeEventListener( 'wheel', this._onMouseWheel );
@@ -524,6 +533,8 @@ class OrbitControls extends Controls {
 
 		this.domElement.ownerDocument.removeEventListener( 'keydown', this._interceptControlDown, { capture: true } );
 		this.domElement.ownerDocument.removeEventListener( 'keyup', this._interceptControlUp, { capture: true } );
+		this.domElement.ownerDocument.defaultView?.removeEventListener( 'blur', this._onWindowBlur );
+		this.domElement.ownerDocument.removeEventListener( 'visibilitychange', this._onVisibilityChange );
 
 		this._controlActive = false;
 
@@ -1465,6 +1476,31 @@ class OrbitControls extends Controls {
 
 	// pointers
 
+	_resetPointers() {
+
+		const hadActiveState = this.state !== _STATE.NONE;
+		this._pointers.length = 0;
+		this._pointerPositions = {};
+
+		const doc = this.domElement.ownerDocument;
+		doc.removeEventListener( 'pointermove', this._onPointerMove );
+		doc.removeEventListener( 'pointerup', this._onPointerUp );
+		doc.removeEventListener( 'pointercancel', this._onPointerUp );
+
+		if ( hadActiveState ) {
+
+			this.state = _STATE.NONE;
+			if ( this._cursorStyle === 'grab' ) {
+
+				this.domElement.style.cursor = 'grab';
+
+			}
+			this.dispatchEvent( _endEvent );
+
+		}
+
+	}
+
 	_addPointer( event ) {
 
 		this._pointers.push( event.pointerId );
@@ -1565,12 +1601,23 @@ function onPointerDown( event ) {
 
 	if ( this.enabled === false ) return;
 
+	if ( event.pointerType === 'mouse' && this._pointers.length > 0 ) {
+
+		this._resetPointers();
+
+	}
+
 	if ( this._pointers.length === 0 ) {
 
-		this.domElement.setPointerCapture( event.pointerId );
+		try {
+
+			this.domElement.setPointerCapture( event.pointerId );
+
+		} catch {}
 
 		this.domElement.ownerDocument.addEventListener( 'pointermove', this._onPointerMove );
 		this.domElement.ownerDocument.addEventListener( 'pointerup', this._onPointerUp );
+		this.domElement.ownerDocument.addEventListener( 'pointercancel', this._onPointerUp );
 
 	}
 
@@ -1620,14 +1667,26 @@ function onPointerUp( event ) {
 
 	this._removePointer( event );
 
+	if ( event.pointerType === 'mouse' && event.buttons === 0 && this._pointers.length > 0 ) {
+
+		this._resetPointers();
+		return;
+
+	}
+
 	switch ( this._pointers.length ) {
 
 		case 0:
 
-			this.domElement.releasePointerCapture( event.pointerId );
+			try {
+
+				this.domElement.releasePointerCapture( event.pointerId );
+
+			} catch {}
 
 			this.domElement.ownerDocument.removeEventListener( 'pointermove', this._onPointerMove );
 			this.domElement.ownerDocument.removeEventListener( 'pointerup', this._onPointerUp );
+			this.domElement.ownerDocument.removeEventListener( 'pointercancel', this._onPointerUp );
 
 			this.dispatchEvent( _endEvent );
 
@@ -1753,6 +1812,32 @@ function onMouseDown( event ) {
 }
 
 function onMouseMove( event ) {
+
+	if ( event.pointerType === 'mouse' ) {
+
+		if ( event.buttons === 0 ) {
+
+			this._resetPointers();
+			return;
+
+		}
+
+		const hasMod = event.ctrlKey || event.metaKey || event.shiftKey;
+		if ( ! hasMod && event.buttons === 2 && this.state !== _STATE.PAN && this.mouseButtons.RIGHT === MOUSE.PAN && this.enablePan ) {
+
+			this._handleMouseDownPan( event );
+			this.state = _STATE.PAN;
+			this.dispatchEvent( _startEvent );
+
+		} else if ( ! hasMod && event.buttons === 1 && this.state === _STATE.PAN && this.mouseButtons.LEFT === MOUSE.ROTATE && this.enableRotate ) {
+
+			this._handleMouseDownRotate( event );
+			this.state = _STATE.ROTATE;
+			this.dispatchEvent( _startEvent );
+
+		}
+
+	}
 
 	switch ( this.state ) {
 
