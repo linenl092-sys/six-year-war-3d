@@ -6,6 +6,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  CatmullRomCurve3,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -2004,6 +2005,52 @@ export class WarSandtableScene {
     return best;
   }
 
+  /**
+   * 查詢中心點＋8 方位圓周點（共 9 點）內的最大 3D 地形高度，防止戰棋陣地／單位／建築遭山坡切邊遮擋
+   */
+  getTerrainFootprintOffset(plateKey, svgCoords, radiusSvg = 10, fixedScale = null) {
+    if (!this.layers.terrain || !this.terrainGroup?.visible || !this.terrainRelief || !svgCoords) {
+      return 0;
+    }
+    const clusters = this.terrainRelief.clusters;
+    const primaryCl = plateKey ? this.terrainRelief.clusterByPlate?.get(plateKey) : null;
+    let best = 0;
+    const samplePt = (sx, sy) => {
+      if (primaryCl) {
+        const syScale = fixedScale !== null ? fixedScale : primaryCl.mesh.scale.y;
+        const h = this.terrainRelief.sampleHeight(plateKey, sx, sy) * syScale;
+        if (h > best) best = h;
+        return;
+      }
+      for (let i = 0; i < clusters.length; i++) {
+        const cl = clusters[i];
+        const syScale = fixedScale !== null ? fixedScale : cl.mesh.scale.y;
+        const h = this.terrainRelief.sampleHeight(cl.plateKey, sx, sy) * syScale;
+        if (h > best) best = h;
+      }
+    };
+    samplePt(svgCoords.x, svgCoords.y);
+    if (radiusSvg > 0) {
+      const diag = radiusSvg * 0.7071;
+      samplePt(svgCoords.x + radiusSvg, svgCoords.y);
+      samplePt(svgCoords.x - radiusSvg, svgCoords.y);
+      samplePt(svgCoords.x, svgCoords.y + radiusSvg);
+      samplePt(svgCoords.x, svgCoords.y - radiusSvg);
+      samplePt(svgCoords.x + diag, svgCoords.y + diag);
+      samplePt(svgCoords.x - diag, svgCoords.y + diag);
+      samplePt(svgCoords.x + diag, svgCoords.y - diag);
+      samplePt(svgCoords.x - diag, svgCoords.y - diag);
+    }
+    return best;
+  }
+
+  getWargameSurfaceY(plateKey, svgCoords, extraY = 0.06, radiusSvg = 10, fixedScale = null, useTargetPlateH = false) {
+    const pk = plateKey || (svgCoords ? findContainingPlateKey(svgCoords) : null);
+    const plate = pk ? this.platesByKey.get(pk) : null;
+    const baseH = plate ? (useTargetPlateH ? plate.targetHeight : plate.currentHeight) : 1.0;
+    return baseH + this.getTerrainFootprintOffset(pk, svgCoords, radiusSvg, fixedScale) + extraY;
+  }
+
   sampleFrontlineBaseY(svgCoords, fallbackY, extraLift) {
     const terrainOff = this.getAnyTerrainSurfaceOffset(svgCoords);
     if (terrainOff <= 0.02) return fallbackY;
@@ -3480,8 +3527,7 @@ export class WarSandtableScene {
   spawnSingleCombatFlash(coords, colorHex = 0xfacc15, durationSec = 1.2) {
     if (!coords) return;
     const w = svgToWorld(coords.x, coords.y);
-    const plate = this.platesByKey.get(findContainingPlateKey(coords));
-    const y = (plate ? plate.currentHeight : 1.0) + 0.2;
+    const y = this.getWargameSurfaceY(findContainingPlateKey(coords), coords, 0.2, 10);
     const root = new Group();
     root.position.set(w.x, y, w.z);
 
@@ -4168,10 +4214,16 @@ export class WarSandtableScene {
     pylonRing.rotateX(-Math.PI / 2);
     const foundryBase = new BoxGeometry(0.56, 0.34, 0.42);
     const foundryStack = new CylinderGeometry(0.08, 0.10, 0.46, 8);
+    // 山岳／高原戰棋陣地堡壘底座（高度正規化至 [-1, 0]，貼齊圓環下方垂直插入山體）
+    const cityPedestal = new CylinderGeometry(0.92, 1.08, 1.0, 14);
+    cityPedestal.translate(0, -0.5, 0);
+    const outpostPedestal = new CylinderGeometry(0.68, 0.82, 1.0, 12);
+    outpostPedestal.translate(0, -0.5, 0);
 
     this._wgSharedGeos = {
       cityOuter, cityInner, cityCore, cityHit,
       outpostOuter, outpostInner, outpostCore, outpostHit,
+      cityPedestal, outpostPedestal,
       sabBar,
       infBase, infBanner, trBase, trTurret, trBarrel, trWheel,
       airCrystal, airWing, airBase, shipHull, shipBow, shipBridge, shipMast,
@@ -4364,7 +4416,20 @@ export class WarSandtableScene {
       const w = svgToWorld(c.coords.x, c.coords.y);
       const plateKey = findContainingPlateKey(c.coords);
       const group = new Group();
-      group.position.set(w.x, 1.1, w.z);
+      const footprintRadius = isOutpost ? 8.5 : 10.5;
+      const initY = this.getWargameSurfaceY(plateKey, c.coords, 0.06, footprintRadius, 0.48, true);
+      group.position.set(w.x, initY, w.z);
+
+      // 高地堡壘底座（僅在山脈／高原有明顯隆起時顯示，向下延伸插入山體）
+      const pedMat = new MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.78,
+        metalness: 0.25
+      });
+      const pedestal = new Mesh(isOutpost ? g.outpostPedestal : g.cityPedestal, pedMat);
+      pedestal.visible = false;
+      pedestal.renderOrder = 6;
+      group.add(pedestal);
 
       const outerMat = new MeshBasicMaterial({
         color: WG_COL_NEUTRAL.clone(),
@@ -4499,9 +4564,11 @@ export class WarSandtableScene {
       const node = {
         id: c.id,
         isOutpost,
+        footprintRadius,
         plateKey,
         coords: c.coords,
         group,
+        pedestal,
         outerRing,
         outerMat,
         innerRing,
@@ -4555,14 +4622,39 @@ export class WarSandtableScene {
     if (!edges?.length) return;
 
     const g = this._ensureWargameSharedGeos();
+    const wgTerrainScale = 0.48;
 
     for (const e of edges) {
       const a = svgToWorld(e.ca.x, e.ca.y);
       const b = svgToWorld(e.cb.x, e.cb.y);
-      const pa = this.platesByKey.get(findContainingPlateKey(e.ca));
-      const pb = this.platesByKey.get(findContainingPlateKey(e.cb));
-      const ya = e.type === 'sea' ? 0.35 : (pa ? pa.targetHeight : 1.0) + 0.14;
-      const yb = e.type === 'sea' ? 0.35 : (pb ? pb.targetHeight : 1.0) + 0.14;
+      const nodeA = this.wgCityNodeById.get(e.a);
+      const nodeB = this.wgCityNodeById.get(e.b);
+      const pkA = nodeA?.plateKey || findContainingPlateKey(e.ca);
+      const pkB = nodeB?.plateKey || findContainingPlateKey(e.cb);
+      const radA = nodeA?.footprintRadius ?? 10;
+      const radB = nodeB?.footprintRadius ?? 10;
+      const ya = e.type === 'sea' ? 0.35 : this.getWargameSurfaceY(pkA, e.ca, 0.14, radA, wgTerrainScale, true);
+      const yb = e.type === 'sea' ? 0.35 : this.getWargameSurfaceY(pkB, e.cb, 0.14, radB, wgTerrainScale, true);
+
+      const sampleLandCurvePoints = (segs = 14) => {
+        const pts = [];
+        for (let s = 0; s <= segs; s++) {
+          const f = s / segs;
+          if (s === 0) {
+            pts.push(new Vector3(a.x, ya, a.z));
+          } else if (s === segs) {
+            pts.push(new Vector3(b.x, yb, b.z));
+          } else {
+            const sx = e.ca.x + (e.cb.x - e.ca.x) * f;
+            const sy = e.ca.y + (e.cb.y - e.ca.y) * f;
+            const sw = svgToWorld(sx, sy);
+            const spk = findContainingPlateKey({ x: sx, y: sy });
+            const ptY = this.getWargameSurfaceY(spk, { x: sx, y: sy }, 0.16, 4.5, wgTerrainScale, true);
+            pts.push(new Vector3(sw.x, ptY, sw.z));
+          }
+        }
+        return pts;
+      };
 
       let geo;
       let mat;
@@ -4578,9 +4670,8 @@ export class WarSandtableScene {
             : e.ownerTint === 'coalition'
               ? 0x93c5fd
               : 0xfde047;
-        const mid = new Vector3((a.x + b.x) * 0.5, Math.max(ya, yb) + 0.18, (a.z + b.z) * 0.5);
-        flowCurve = new QuadraticBezierCurve3(new Vector3(a.x, ya, a.z), mid, new Vector3(b.x, yb, b.z));
-        geo = new TubeGeometry(flowCurve, 14, isAlertRail ? 0.14 : 0.11, 5, false);
+        flowCurve = new CatmullRomCurve3(sampleLandCurvePoints(14));
+        geo = new TubeGeometry(flowCurve, 22, isAlertRail ? 0.14 : 0.11, 5, false);
         mat = new MeshBasicMaterial({
           color: col,
           transparent: true,
@@ -4605,14 +4696,14 @@ export class WarSandtableScene {
         obj.computeLineDistances();
         obj.renderOrder = 5;
       } else {
-        const pts = [new Vector3(a.x, ya, a.z), new Vector3(b.x, yb, b.z)];
+        const pts = sampleLandCurvePoints(12);
         geo = new BufferGeometry().setFromPoints(pts);
         mat = new LineDashedMaterial({
           color: e.ownerTint === 'neutral' ? 0x64748b : 0x94a3b8,
           dashSize: 0.42,
           gapSize: 0.42,
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.48,
           depthWrite: false
         });
         obj = new Line(geo, mat);
@@ -4667,7 +4758,9 @@ export class WarSandtableScene {
     if (!this.wargameMode || !fromCoords || !toCoords) return;
 
     const g = this._ensureWargameSharedGeos();
-    const curve = createArcCurve(fromCoords, toCoords, -12, 2.0, 4.8);
+    const hFrom = this.getWargameSurfaceY(findContainingPlateKey(fromCoords), fromCoords, 0.55, 10);
+    const hTo = this.getWargameSurfaceY(findContainingPlateKey(toCoords), toCoords, 0.55, 10);
+    const curve = createArcCurve(fromCoords, toCoords, -12, Math.max(2.0, hFrom, hTo), 4.8);
     const root = new Group();
     const tubeGeo = new TubeGeometry(curve, 24, 0.14, 6, false);
     const tubeMat = new MeshBasicMaterial({
@@ -4704,16 +4797,18 @@ export class WarSandtableScene {
     if (!node || !fromCoords || !toCoords) return;
     const fw = svgToWorld(fromCoords.x, fromCoords.y);
     const tw = svgToWorld(toCoords.x, toCoords.y);
-    const fp = this.platesByKey.get(findContainingPlateKey(fromCoords));
-    const tp = this.platesByKey.get(findContainingPlateKey(toCoords));
-    const fy = (fp ? fp.currentHeight : 1.0) + 0.16;
-    const ty = (tp ? tp.currentHeight : 1.0) + 0.16;
+    const fy = this.getWargameSurfaceY(findContainingPlateKey(fromCoords), fromCoords, 0.16, 10);
+    const ty = this.getWargameSurfaceY(findContainingPlateKey(toCoords), toCoords, 0.16, 10);
+    const midPt = { x: (fromCoords.x + toCoords.x) * 0.5, y: (fromCoords.y + toCoords.y) * 0.5 };
+    const midTerrain = this.getWargameSurfaceY(findContainingPlateKey(midPt), midPt, 0.35, 6);
+    const baseArcH = isAirborne ? 6.0 : 1.8;
+    const peakClearance = Math.max(0, midTerrain - Math.max(fy, ty));
 
     this.wgUnitAnims.set(unitId, {
       node,
       startPos: new Vector3(fw.x, fy, fw.z),
       endPos: new Vector3(tw.x, ty, tw.z),
-      arcHeight: isAirborne ? 6.0 : 1.8,
+      arcHeight: baseArcH + peakClearance,
       bounceBack,
       startTime: performance.now(),
       duration: durationMs
@@ -4736,9 +4831,9 @@ export class WarSandtableScene {
     }
     const g = this._ensureWargameSharedGeos();
     const shellCount = Math.max(3, Math.min(5, count | 0));
-    const fp = this.platesByKey.get(findContainingPlateKey(fromCoords));
-    const tp = this.platesByKey.get(findContainingPlateKey(toCoords));
-    const baseY = Math.max(fp ? fp.currentHeight : 1.0, tp ? tp.currentHeight : 1.0) + 0.45;
+    const yFrom = this.getWargameSurfaceY(findContainingPlateKey(fromCoords), fromCoords, 0.45, 10);
+    const yTo = this.getWargameSurfaceY(findContainingPlateKey(toCoords), toCoords, 0.45, 10);
+    const baseY = Math.max(yFrom, yTo);
 
     for (let i = 0; i < shellCount; i++) {
       const spreadBend = (i - (shellCount - 1) * 0.5) * 10;
@@ -4794,8 +4889,7 @@ export class WarSandtableScene {
   spawnWargameCombatFlash(coords, colorHex = 0xfacc15, durationSec = 1.05) {
     if (!coords) return;
     const w = svgToWorld(coords.x, coords.y);
-    const plate = this.platesByKey.get(findContainingPlateKey(coords));
-    const y = (plate ? plate.currentHeight : 1.0) + 0.2;
+    const y = this.getWargameSurfaceY(findContainingPlateKey(coords), coords, 0.2, 10);
     const root = new Group();
     root.position.set(w.x, y, w.z);
 
@@ -4997,8 +5091,8 @@ export class WarSandtableScene {
       }
     }
 
-    // 60 條連線網與流動補給光珠（僅在歸屬、斷橋或補給流向變化時重建）
-    const edgeSig = (wgView.edges || [])
+    // 41 節點連線網與流動補給光珠（僅在歸屬、斷橋、補給流向或地形圖層變化時重建）
+    const edgeSig = `${this.layers.terrain ? 1 : 0}::` + (wgView.edges || [])
       .map((e) => `${e.ownerTint}:${e.sabotaged ? 1 : 0}:${e.supplyFlow || ''}:${e.cutOff ? 1 : 0}`)
       .join('|');
     if (edgeSig !== this._wgEdgeKey) {
@@ -5017,8 +5111,9 @@ export class WarSandtableScene {
       }
       node.data = u;
       node.group.visible = true;
-      const plate = this.platesByKey.get(findContainingPlateKey(u.coords));
-      const baseY = (plate ? plate.currentHeight : 1.0) + 0.14;
+      const cityNode = this.wgCityNodeById.get(u.cityId);
+      const pk = cityNode?.plateKey || findContainingPlateKey(u.coords);
+      const baseY = this.getWargameSurfaceY(pk, u.coords, 0.16, cityNode?.footprintRadius ?? 10);
       node.baseY = baseY;
       if (!this.wgUnitAnims.has(u.id)) {
         const w = svgToWorld(u.coords.x, u.coords.y);
@@ -5057,11 +5152,11 @@ export class WarSandtableScene {
     if (this.wgAirRangeRing) {
       if (wgView.airRangeCoords) {
         const aw = svgToWorld(wgView.airRangeCoords.x, wgView.airRangeCoords.y);
-        const ap = this.platesByKey.get(findContainingPlateKey(wgView.airRangeCoords));
+        const airY = this.getWargameSurfaceY(findContainingPlateKey(wgView.airRangeCoords), wgView.airRangeCoords, 0.24, 11);
         const ratio = (wgView.airRangeKm || 600) / 600;
         this.wgAirRangeRing.visible = true;
         this.wgAirRangeRing.scale.set(ratio, 1, ratio);
-        this.wgAirRangeRing.position.set(aw.x, (ap ? ap.currentHeight : 1.0) + 0.22, aw.z);
+        this.wgAirRangeRing.position.set(aw.x, airY, aw.z);
       } else {
         this.wgAirRangeRing.visible = false;
       }
@@ -5094,7 +5189,16 @@ export class WarSandtableScene {
     for (let i = 0; i < this.wgCityNodes.length; i++) {
       const n = this.wgCityNodes[i];
       const plate = this.platesByKey.get(n.plateKey);
-      n.group.position.y = (plate ? plate.currentHeight : 1.0) + 0.04;
+      const terrainOff = this.getTerrainFootprintOffset(n.plateKey, n.coords, n.footprintRadius);
+      n.group.position.y = (plate ? plate.currentHeight : 1.0) + terrainOff + 0.06;
+      if (n.pedestal) {
+        if (terrainOff > 0.05) {
+          n.pedestal.visible = true;
+          n.pedestal.scale.y = terrainOff + 0.14;
+        } else {
+          n.pedestal.visible = false;
+        }
+      }
       const isHov = hoveredCityId === n.id;
       let pulse = 1.0;
       if (n.highlight) {
@@ -5183,8 +5287,9 @@ export class WarSandtableScene {
       idx++;
       if (!node.group.visible) continue;
       if (!this.wgUnitAnims.has(node.id)) {
-        const plate = this.platesByKey.get(findContainingPlateKey(node.data.coords));
-        node.baseY = (plate ? plate.currentHeight : 1.0) + 0.14;
+        const cityNode = this.wgCityNodeById.get(node.data.cityId);
+        const pk = cityNode?.plateKey || findContainingPlateKey(node.data.coords);
+        node.baseY = this.getWargameSurfaceY(pk, node.data.coords, 0.16, cityNode?.footprintRadius ?? 10);
         node.group.position.y = node.baseY;
       }
       const isHov = hoveredUnitId === node.id;
