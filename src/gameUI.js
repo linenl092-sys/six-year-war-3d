@@ -5,6 +5,12 @@ import {
 } from './gameAI.js';
 import { MODE_GUIDES } from './guideData.js';
 import {
+  getPortraitUrl,
+  getDirectorUnitPortraitUrl,
+  getEventIllustrationUrl,
+  getEndingIllustrationUrl
+} from './assetsManifest.js';
+import {
   GAME_DIFFICULTIES,
   THEATERS_DATA,
   THEATER_BY_ID,
@@ -1240,6 +1246,7 @@ export class GameUI {
         .map((u) => {
           const isLockedUnit = !u.unlocked;
           const isSel = u.id === uiState.selectedUnitId;
+          const unitPortrait = getDirectorUnitPortraitUrl(u.id);
           const ordTxt = u.order
             ? `${TACTIC_BY_ID[u.order.action]?.shortName} → ${engine.getLocationName(u.order.targetId)}`
             : isLockedUnit
@@ -1248,7 +1255,7 @@ export class GameUI {
           return `
             <button type="button" class="gm-unit-card ${isSel ? 'selected' : ''} ${u.order ? 'ordered' : ''} ${isLockedUnit ? 'locked' : ''}" data-gm-act="select-unit" data-gm-id="${esc(u.id)}" title="${esc(u.trait)}" ${locked || isLockedUnit ? 'disabled' : ''}>
               <div class="gm-uc-top">
-                <span class="gm-uc-dot" style="background:${esc(u.color)}"></span>
+                ${unitPortrait ? `<img class="gm-uc-portrait" src="${esc(unitPortrait)}" alt="${esc(u.shortName)}" loading="lazy" />` : `<span class="gm-uc-dot" style="background:${esc(u.color)}"></span>`}
                 <span class="gm-uc-name">${esc(u.shortName)}</span>
                 <span class="gm-uc-str mono">${isLockedUnit ? '🔒' : (strCap < 100 ? `${u.strength}/${strCap}` : u.strength)}</span>
               </div>
@@ -1630,9 +1637,13 @@ export class GameUI {
       ml.classList.remove('hidden');
       ml.innerHTML = `
         <section class="panel gm-modal gm-ending tone-${esc(e.tone)}">
-          <div class="gm-m-head">
-            <span class="gm-m-code mono">${esc(e.code)} · ${esc(e.turnLabel)} · ${esc(e.doctrineName || '未定調')}</span>
-            <span class="gm-ending-badge">${esc(e.badge)}</span>
+          <div class="art-banner art-banner-ending">
+            <img src="${esc(getEndingIllustrationUrl(e.id))}" alt="${esc(e.title)}" />
+            <div class="art-banner-shade"></div>
+            <div class="art-banner-meta">
+              <span class="gm-m-code mono">${esc(e.code)} · ${esc(e.turnLabel)} · ${esc(e.doctrineName || '未定調')}</span>
+              <span class="gm-ending-badge">${esc(e.badge)}</span>
+            </div>
           </div>
           ${e.isSpectatorRun ? '<div class="gm-spec-ending-badge">👁 AI 觀戰推演終局（不計入檔案館紀錄）</div>' : ''}
           <h2 class="gm-m-title">${esc(e.title)}</h2>
@@ -1736,11 +1747,20 @@ export class GameUI {
           <div class="gm-doctrine-grid">
             ${RULING_DOCTRINES.map((d) => {
               const exEm = EMERGENCY_BY_ID[d.exclusiveEmergencyId];
+              const pUrl = getPortraitUrl(d.id);
               return `
                 <button type="button" class="gm-doc-modal-card" style="border-top-color:${esc(d.color)}" data-gm-act="select-doctrine" data-gm-id="${esc(d.id)}">
-                  <div class="gm-dmc-head">
-                    <strong style="color:${esc(d.color)}">${esc(d.name)}</strong>
-                    <span class="mono gm-dmc-tag">${esc(d.shortName)}</span>
+                  <div class="gm-dmc-profile">
+                    ${pUrl
+                      ? `<img class="gm-doc-portrait" src="${esc(pUrl)}" alt="${esc(d.leader || d.shortName)}" />`
+                      : `<span class="gm-doc-portrait portrait-monogram" style="color:${esc(d.color)};border-color:${esc(d.color)}">${esc((d.leader || d.shortName || '?').slice(0, 1))}</span>`}
+                    <div class="gm-dmc-title-wrap">
+                      <div class="gm-dmc-head">
+                        <strong style="color:${esc(d.color)}">${esc(d.name)}</strong>
+                        <span class="mono gm-dmc-tag">${esc(d.shortName)}</span>
+                      </div>
+                      ${d.leader ? `<div class="gm-dmc-leader">領袖：${esc(d.leader)}</div>` : ''}
+                    </div>
                   </div>
                   <div class="gm-dmc-sec"><span class="lb">被動優勢：</span>${esc(d.passiveSummary)}</div>
                   <div class="gm-dmc-sec cost"><span class="lb">明確代價：</span>${esc(d.costSummary)}</div>
@@ -1841,11 +1861,15 @@ export class GameUI {
 
         ml.innerHTML = `
           <section class="panel gm-modal gm-parliament-modal">
-            <div class="gm-m-head">
-              <span class="gm-m-code mono">${esc(currentEvent.code)} · 二納議會 160 席表決</span>
-              <div class="gm-m-head-right">
-                <span class="gm-m-cat">過半 ${PARLIAMENT_MAJORITY} 席</span>
-                <button type="button" class="ctrl-btn small" data-gm-act="collapse-event" title="暫時收合檢視 3D 沙盤">檢視沙盤</button>
+            <div class="art-banner art-banner-compact">
+              <img src="${esc(getEventIllustrationUrl(currentEvent))}" alt="${esc(currentEvent.title)}" />
+              <div class="art-banner-shade"></div>
+              <div class="art-banner-meta">
+                <span class="gm-m-code mono">${esc(currentEvent.code)} · 二納議會 160 席表決</span>
+                <div class="gm-m-head-right">
+                  <span class="gm-m-cat">過半 ${PARLIAMENT_MAJORITY} 席</span>
+                  <button type="button" class="ctrl-btn small" data-gm-act="collapse-event" title="暫時收合檢視 3D 沙盤">檢視沙盤</button>
+                </div>
               </div>
             </div>
             <h2 class="gm-m-title">${esc(currentEvent.title)}</h2>
@@ -1888,11 +1912,15 @@ export class GameUI {
         : currentEvent.body;
       ml.innerHTML = `
         <section class="panel gm-modal gm-event">
-          <div class="gm-m-head">
-            <span class="gm-m-code mono">${esc(currentEvent.code)}</span>
-            <div class="gm-m-head-right">
-              <span class="gm-m-cat">${esc(currentEvent.category)}</span>
-              <button type="button" class="ctrl-btn small" data-gm-act="collapse-event" title="暫時收合檢視 3D 沙盤">檢視沙盤</button>
+          <div class="art-banner art-banner-event">
+            <img src="${esc(getEventIllustrationUrl(currentEvent))}" alt="${esc(currentEvent.title)}" />
+            <div class="art-banner-shade"></div>
+            <div class="art-banner-meta">
+              <span class="gm-m-code mono">${esc(currentEvent.code)}</span>
+              <div class="gm-m-head-right">
+                <span class="gm-m-cat">${esc(currentEvent.category)}</span>
+                <button type="button" class="ctrl-btn small" data-gm-act="collapse-event" title="暫時收合檢視 3D 沙盤">檢視沙盤</button>
+              </div>
             </div>
           </div>
           <h2 class="gm-m-title">${esc(currentEvent.title)}</h2>

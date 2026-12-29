@@ -106,6 +106,7 @@ import { buildTerrainReliefClusters, getTerrainPlateBonus } from './terrainRelie
 import { createWaterShaderLayer } from './waterShader.js';
 import { createBiomeTextures } from './biomeTexture.js';
 import { createRiversLayer, getAllRiverSamplePoints, getBuiltRiverPaths } from './rivers.js';
+import { buildDirectorUnitVisual, buildWargameUnitVisual } from './unitModels.js';
 
 // 預快取顏色常量，避免在 setMonth / animateScene 迴圈中重複分配
 const BASE_SLATE = new Color('#131b2c');
@@ -3971,59 +3972,14 @@ export class WarSandtableScene {
         roughness: 0.3,
         metalness: 0.45
       });
-      const visual = new Group();
-
-      if (u.modelType === 'armor') {
-        // 盧卡斯裝甲團：斜切裝甲底座 + 砲塔 + 砲管
-        const hull = new Mesh(g.hull, bodyMat);
-        hull.position.y = 0.22;
-        hull.castShadow = true;
-        visual.add(hull);
-        const turret = new Mesh(g.turret, darkMetal);
-        turret.position.y = 0.5;
-        visual.add(turret);
-        const barrel = new Mesh(g.barrel, bodyMat);
-        barrel.position.set(0.46, 0.52, 0);
-        visual.add(barrel);
-      } else if (u.modelType === 'engineer') {
-        // 阿諾德工兵營：八角工兵座 + 雙交叉錐台
-        const base = new Mesh(g.octBase, darkMetal);
-        base.position.y = 0.14;
-        visual.add(base);
-        const c1 = new Mesh(g.cone, bodyMat);
-        c1.position.set(0, 0.58, 0);
-        c1.rotation.z = 0.46;
-        visual.add(c1);
-        const c2 = new Mesh(g.cone, bodyMat);
-        c2.position.set(0, 0.58, 0);
-        c2.rotation.z = -0.46;
-        visual.add(c2);
-      } else if (u.modelType === 'airborne') {
-        // 維克多空運魔導旅：懸浮翼晶
-        const crys = new Mesh(g.crystal, bodyMat);
-        crys.position.y = 1.05;
-        crys.scale.set(0.9, 1.35, 0.9);
-        visual.add(crys);
-        const wing = new Mesh(g.wing, darkMetal);
-        wing.position.y = 1.02;
-        wing.rotation.y = Math.PI / 6;
-        visual.add(wing);
-        const base = new Mesh(g.octBase, bodyMat);
-        base.scale.set(0.75, 0.3, 0.75);
-        base.position.y = 0.08;
-        visual.add(base);
-      } else {
-        // 常規主力集團軍：六角徽章基座 + 戰旗菱柱
-        const base = new Mesh(g.hexBase, darkMetal);
-        base.position.y = 0.17;
-        base.castShadow = true;
-        visual.add(base);
-        const banner = new Mesh(g.banner, bodyMat);
-        banner.position.y = 0.86;
-        banner.scale.set(0.82, 1.48, 0.82);
-        banner.castShadow = true;
-        visual.add(banner);
-      }
+      const trimMat = new MeshStandardMaterial({
+        color: 0xe2e8f0,
+        emissive: new Color(u.color),
+        emissiveIntensity: 0.14,
+        roughness: 0.32,
+        metalness: 0.65
+      });
+      const visual = buildDirectorUnitVisual(u.modelType, { bodyMat, trimMat, darkMat: darkMetal });
 
       group.add(visual);
 
@@ -4842,7 +4798,6 @@ export class WarSandtableScene {
     const trimCol = isRep ? WG_COL_REPUBLIC_TRIM : WG_COL_COALITION_TRIM;
 
     const group = new Group();
-    const visual = new Group();
 
     const bodyMat = new MeshStandardMaterial({
       color: bodyCol.clone(),
@@ -4864,62 +4819,7 @@ export class WarSandtableScene {
       metalness: 0.72
     });
 
-    if (u.type === 'train') {
-      const hull = new Mesh(g.trBase, bodyMat);
-      hull.position.y = 0.28;
-      hull.castShadow = true;
-      visual.add(hull);
-      const w1 = new Mesh(g.trWheel, darkMat);
-      w1.position.set(-0.34, 0.14, 0);
-      visual.add(w1);
-      const w2 = new Mesh(g.trWheel, darkMat);
-      w2.position.set(0.34, 0.14, 0);
-      visual.add(w2);
-      const turret = new Mesh(g.trTurret, trimMat);
-      turret.position.y = 0.56;
-      visual.add(turret);
-      const barrel = new Mesh(g.trBarrel, darkMat);
-      barrel.position.set(0.46, 0.58, 0);
-      visual.add(barrel);
-    } else if (u.type === 'airborne') {
-      const base = new Mesh(g.airBase, darkMat);
-      base.position.y = 0.08;
-      visual.add(base);
-      const crys = new Mesh(g.airCrystal, bodyMat);
-      crys.position.y = 1.08;
-      crys.scale.set(0.88, 1.38, 0.88);
-      crys.castShadow = true;
-      visual.add(crys);
-      const wing = new Mesh(g.airWing, trimMat);
-      wing.position.y = 1.04;
-      wing.rotation.y = Math.PI / 8;
-      visual.add(wing);
-    } else if (u.type === 'fleet') {
-      const hull = new Mesh(g.shipHull, bodyMat);
-      hull.position.y = 0.22;
-      hull.castShadow = true;
-      visual.add(hull);
-      const bow = new Mesh(g.shipBow, bodyMat);
-      bow.position.set(0.88, 0.22, 0);
-      visual.add(bow);
-      const bridge = new Mesh(g.shipBridge, trimMat);
-      bridge.position.set(-0.18, 0.5, 0);
-      visual.add(bridge);
-      const mast = new Mesh(g.shipMast, darkMat);
-      mast.position.set(-0.18, 0.84, 0);
-      visual.add(mast);
-    } else {
-      // infantry: 六角底座＋高挺戰旗菱柱
-      const base = new Mesh(g.infBase, darkMat);
-      base.position.y = 0.16;
-      base.castShadow = true;
-      visual.add(base);
-      const banner = new Mesh(g.infBanner, bodyMat);
-      banner.position.y = 0.86;
-      banner.scale.set(0.8, 1.52, 0.8);
-      banner.castShadow = true;
-      visual.add(banner);
-    }
+    const visual = buildWargameUnitVisual(u.type, { bodyMat, trimMat, darkMat });
     group.add(visual);
 
     // 斷補橘紅警報環與頭頂菱晶
@@ -5717,6 +5617,25 @@ export class WarSandtableScene {
     }
   }
 
+  _animateUnitVisualDetails(visual, idx, dt) {
+    if (!visual) return;
+    visual.traverse((obj) => {
+      const k = obj.userData?.animKind;
+      if (!k) return;
+      if (k === 'banner') {
+        obj.rotation.y = Math.sin(this.elapsed * 2.8 + idx * 1.1) * 0.16;
+      } else if (k === 'airborne') {
+        obj.position.y = 1.06 + Math.sin(this.elapsed * 2.9 + idx * 0.9) * 0.13;
+        obj.rotation.z = Math.sin(this.elapsed * 1.7 + idx) * 0.045;
+      } else if (k === 'rotor') {
+        obj.rotation.z += dt * 7.5;
+      } else if (k === 'fleet') {
+        obj.rotation.z = Math.sin(this.elapsed * 1.9 + idx * 0.8) * 0.032;
+        obj.rotation.x = Math.cos(this.elapsed * 1.4 + idx) * 0.022;
+      }
+    });
+  }
+
   _animateWargame(dt, lerpSpeed) {
     const hoveredCityId = this.hovered?.type === 'wgCity' ? this.hovered.cityId : null;
     const hoveredUnitId = this.hovered?.type === 'wgUnit' ? this.hovered.unitId : null;
@@ -5819,12 +5738,7 @@ export class WarSandtableScene {
       node.visual.scale.y += (sc - node.visual.scale.y) * lerpSpeed;
       node.visual.scale.z += (sc - node.visual.scale.z) * lerpSpeed;
 
-      if (node.type === 'airborne') {
-        node.visual.position.y = Math.sin(this.elapsed * 3.2 + idx) * 0.14;
-        node.visual.rotation.y += dt * 0.65;
-      } else if (node.type === 'infantry') {
-        node.visual.rotation.y += dt * 0.3;
-      }
+      this._animateUnitVisualDetails(node.visual, idx, dt);
 
       if (node.data?.unsupplied) {
         const blink = 0.45 + Math.abs(Math.sin(this.elapsed * 7.2 + idx)) * 0.55;
@@ -6506,12 +6420,7 @@ export class WarSandtableScene {
         un.visual.scale.y += (sc - un.visual.scale.y) * lerpSpeed;
         un.visual.scale.z += (sc - un.visual.scale.z) * lerpSpeed;
 
-        if (un.modelType === 'airborne') {
-          un.visual.position.y = Math.sin(this.elapsed * 3.2 + i) * 0.16;
-          un.visual.rotation.y += dt * 0.7;
-        } else if (un.modelType === 'corps') {
-          un.visual.rotation.y += dt * 0.35;
-        }
+        this._animateUnitVisualDetails(un.visual, i, dt);
         if (isSel && this.gameSelectRing && this.gameSelectRing.visible) {
           this.gameSelectRing.position.set(un.group.position.x, un.baseY + 0.05, un.group.position.z);
           const rp = 1.0 + Math.sin(this.elapsed * 5.2) * 0.14;

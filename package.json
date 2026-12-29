@@ -12,6 +12,10 @@
     "build": "node scripts/build.mjs && node scripts/build-novel.mjs && node scripts/build-codex.mjs",
     "build:novel": "node scripts/build-novel.mjs",
     "build:codex": "node scripts/build-codex.mjs",
+    "build:audio": "node scripts/generate-audio.mjs",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop": "npm --prefix desktop run start",
+    "pack:win": "node scripts/build.mjs && node scripts/build-novel.mjs && node scripts/build-codex.mjs && npm --prefix desktop run dist:win",
     "deploy": "cf deploy ./dist",
     "deploy:preview": "cf previews deploy ./dist"
   },

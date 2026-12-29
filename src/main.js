@@ -336,6 +336,7 @@ function syncGameState() {
   scene.setGameVisualState(
     gameEngine.getVisualState(selectedUnitId, { showPopDots: gamePopDotsEnabled })
   );
+  updateDynamicBgm();
 }
 
 function stopPlayback(runFinish = true) {
@@ -646,6 +647,7 @@ function syncWargameState() {
   scene.setWargameVisualState(view);
   wargameUI.render(wargameEngine, getWgUiState());
   wargameUI.syncCityBadges(scene.getProjectedWargameCities());
+  updateDynamicBgm();
 }
 
 function playWgEventFx(res) {
@@ -656,6 +658,10 @@ function playWgEventFx(res) {
   if (res.sound === 'artillery') soundEngine.playArtillery();
   else if (res.sound === 'blast') soundEngine.playBlast();
   else if (res.sound === 'train') soundEngine.playTrainWhistle();
+  else if (res.kind === 'bombard') soundEngine.playNavalSalvo();
+  else if (res.isAirborne) soundEngine.playAirborne();
+  else if (res.captured) soundEngine.playCapture();
+  else if (res.kind === 'move' || res.kind === 'attack') soundEngine.playMarch();
   else soundEngine.playStamp();
 
   if (res.powerId === 'fold_one_shock') {
@@ -2032,6 +2038,7 @@ function setMonth(m) {
   if (rounded !== lastUiMonth) {
     lastUiMonth = rounded;
     ui.updateMonth(rounded);
+    updateDynamicBgm();
   }
 }
 
@@ -2649,6 +2656,106 @@ if (window.location.protocol === 'file:') {
   if (btnReadNovel) btnReadNovel.setAttribute('href', `${base}/novel/`);
   if (btnOpenCodex) btnOpenCodex.setAttribute('href', `${base}/codex/`);
 }
+
+// ---------- v7.0 動態配樂氛圍切換 & 全域音訊混音面板 ----------
+function resolveBgmMood() {
+  if (activeMode === 'wargame') {
+    if (wargameEngine?.state?.victory) return 'ending';
+    return 'wargame';
+  }
+  if (activeMode === 'director') {
+    const s = gameEngine?.state;
+    if (s?.ending) return 'ending';
+    if (s?.difficulty === 'inferno' || (s?.magicThreat || 0) >= 65 || (s?.inflation || 0) >= 180) {
+      return 'crisis';
+    }
+    if ((s?.turn || 1) >= 9) return 'tension';
+    return 'command';
+  }
+  if (currentMonth >= 68) return 'ending';
+  if (currentMonth >= 36) return 'crisis';
+  if (currentMonth >= 12) return 'tension';
+  return 'command';
+}
+
+function updateDynamicBgm() {
+  soundEngine.setBgmMood(resolveBgmMood());
+}
+
+const btnAudio = document.getElementById('btn-audio');
+const audioPopover = document.getElementById('audio-popover');
+const btnAudioClose = document.getElementById('btn-audio-close');
+const audioBgmLabel = document.getElementById('audio-bgm-label');
+const chkBgmEnabled = document.getElementById('chk-bgm-enabled');
+const rngMasterVol = document.getElementById('rng-master-vol');
+const rngBgmVol = document.getElementById('rng-bgm-vol');
+const rngSfxVol = document.getElementById('rng-sfx-vol');
+const valMasterVol = document.getElementById('val-master-vol');
+const valBgmVol = document.getElementById('val-bgm-vol');
+const valSfxVol = document.getElementById('val-sfx-vol');
+const btnAudioMute = document.getElementById('btn-audio-mute');
+const btnAudioTest = document.getElementById('btn-audio-test');
+
+function syncAudioPopoverUI(snap = soundEngine.getSettings()) {
+  if (btnAudio) {
+    btnAudio.textContent = snap.muted ? '🔇 靜音' : '🔊 音訊';
+    btnAudio.classList.toggle('active', !audioPopover?.classList.contains('hidden'));
+  }
+  if (audioBgmLabel) audioBgmLabel.textContent = snap.currentBgmLabel || '—';
+  if (chkBgmEnabled) chkBgmEnabled.checked = Boolean(snap.bgmEnabled);
+  if (rngMasterVol) rngMasterVol.value = String(Math.round(snap.masterVol * 100));
+  if (rngBgmVol) rngBgmVol.value = String(Math.round(snap.bgmVol * 100));
+  if (rngSfxVol) rngSfxVol.value = String(Math.round(snap.sfxVol * 100));
+  if (valMasterVol) valMasterVol.textContent = `${Math.round(snap.masterVol * 100)}%`;
+  if (valBgmVol) valBgmVol.textContent = `${Math.round(snap.bgmVol * 100)}%`;
+  if (valSfxVol) valSfxVol.textContent = `${Math.round(snap.sfxVol * 100)}%`;
+  if (btnAudioMute) btnAudioMute.textContent = snap.muted ? '解除靜音' : '全部靜音';
+}
+
+soundEngine.onChange((snap) => {
+  syncAudioPopoverUI(snap);
+});
+
+btnAudio?.addEventListener('click', () => {
+  soundEngine.unlock();
+  const willShow = audioPopover?.classList.contains('hidden');
+  audioPopover?.classList.toggle('hidden', !willShow);
+  btnAudio.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+  syncAudioPopoverUI();
+});
+btnAudioClose?.addEventListener('click', () => {
+  audioPopover?.classList.add('hidden');
+  btnAudio?.setAttribute('aria-expanded', 'false');
+  syncAudioPopoverUI();
+});
+chkBgmEnabled?.addEventListener('change', () => {
+  soundEngine.unlock();
+  soundEngine.setBgmEnabled(chkBgmEnabled.checked);
+});
+rngMasterVol?.addEventListener('input', () => {
+  soundEngine.unlock();
+  soundEngine.setMasterVolume(Number(rngMasterVol.value) / 100);
+});
+rngBgmVol?.addEventListener('input', () => {
+  soundEngine.unlock();
+  soundEngine.setBgmVolume(Number(rngBgmVol.value) / 100);
+});
+rngSfxVol?.addEventListener('input', () => {
+  soundEngine.unlock();
+  soundEngine.setSfxVolume(Number(rngSfxVol.value) / 100);
+});
+btnAudioMute?.addEventListener('click', () => {
+  soundEngine.toggleMute();
+  if (gameModeActive) syncGameState();
+  if (wargameModeActive) syncWargameState();
+});
+btnAudioTest?.addEventListener('click', () => {
+  soundEngine.unlock();
+  if (soundEngine.isMuted()) soundEngine.setMuted(false);
+  soundEngine.playCapture();
+});
+
+syncAudioPopoverUI();
 
 // 初始化顯示
 setMonth(0);

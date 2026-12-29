@@ -19,6 +19,7 @@ import {
   getUnitProfile
 } from './wargameData.js';
 import { MODE_GUIDES } from './guideData.js';
+import { getPortraitUrl, getWargameBannerUrl } from './assetsManifest.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -727,7 +728,7 @@ export class WargameUI {
             ${engine.isCityFortBreached(city.id) ? ' · ⛏ 已破堡' : ''}
             ${showAmbush ? ` · 🕸 ${esc(ambushOwnerLabel)}設伏` : ''}
           </div>
-          ${occCmd ? `<div class="wg-ic-cmd"><div class="wg-ic-cmd-name">🎖 ${esc(occCmd.name)} <small>${esc(occCmd.shortTrait)}</small></div></div>` : ''}
+          ${occCmd ? `<div class="wg-ic-cmd">${getPortraitUrl(occCmd.id) ? `<img class="wg-ic-cmd-portrait" src="${esc(getPortraitUrl(occCmd.id))}" alt="${esc(occCmd.name)}" />` : ''}<div class="wg-ic-cmd-name">🎖 ${esc(occCmd.name)} <small>${esc(occCmd.shortTrait)}</small></div></div>` : ''}
           <div class="wg-ic-trait">${occ ? `駐軍：${esc(occ.name)}${occ.rank > 0 ? ` ${'★'.repeat(occ.rank)}` : ''}（${occ.strength}）` : esc(city.desc)}</div>
         `;
       }
@@ -882,13 +883,19 @@ export class WargameUI {
           const chk = engine.canAssignCommander(cmd.id, null, st.activeFaction);
           if (!isSelected && !chk.ok) disabled = true;
         }
+        const pUrl = getPortraitUrl(cmd.id);
         return `
           <button type="button" class="wg-cmd-card ${stateClass} ${isSelected ? 'picking' : ''}" data-wg-act="${act}" data-wg-id="${esc(cmd.id)}" ${disabled ? 'disabled' : ''} title="${esc(cmd.name)}｜${esc(cmd.title)}&#10;${esc(cmd.desc)}">
-            <div class="wg-cmd-top">
-              <span class="wg-cmd-name">🎖 ${esc(cmd.name)}</span>
-              <span class="wg-cmd-state mono">${esc(badgeTxt)}</span>
+            ${pUrl
+              ? `<img class="wg-cmd-portrait" src="${esc(pUrl)}" alt="${esc(cmd.name)}" />`
+              : `<span class="wg-cmd-portrait portrait-monogram">🎖</span>`}
+            <div class="wg-cmd-info">
+              <div class="wg-cmd-top">
+                <span class="wg-cmd-name">${esc(cmd.name)}</span>
+                <span class="wg-cmd-state mono">${esc(badgeTxt)}</span>
+              </div>
+              <div class="wg-cmd-meta">${esc(cmd.shortTrait)}</div>
             </div>
-            <div class="wg-cmd-meta">${esc(cmd.shortTrait)}</div>
           </button>
         `;
       }).join('');
@@ -977,12 +984,16 @@ export class WargameUI {
     this.el.setupLayer.classList.remove('hidden');
     this.el.setupLayer.innerHTML = `
       <div class="panel wg-setup-modal">
-        <div class="wg-sm-head">
-          <div>
-            <div class="wg-tb-kicker mono">EAST CONTINENT LIGHT WARGAME · v5.3 AI SPECTATOR</div>
-            <h2 class="wg-sm-title">《東大陸輕戰棋》開局選擇</h2>
+        <div class="art-banner art-banner-setup">
+          <img src="${esc(getWargameBannerUrl('setup'))}" alt="東大陸輕戰棋戰役主視覺" />
+          <div class="art-banner-shade"></div>
+          <div class="art-banner-meta">
+            <div>
+              <div class="wg-tb-kicker mono">EAST CONTINENT LIGHT WARGAME · v7.0 ASSET EDITION</div>
+              <h2 class="wg-sm-title">《東大陸輕戰棋》開局選擇</h2>
+            </div>
+            ${uiState.hasStarted ? '<button type="button" class="ctrl-btn small" data-wg-act="close-setup">繼續當前局</button>' : ''}
           </div>
-          ${uiState.hasStarted ? '<button type="button" class="ctrl-btn small" data-wg-act="close-setup">繼續當前局</button>' : ''}
         </div>
         <p class="wg-sm-sub">35 戰略節點（26 主城 × 9 野戰資源據點）× 8 位名將指揮官 × 非對稱精銳平衡 × 自動存讀檔。維倫丹預設武裝中立。</p>
         <label class="wg-fow-toggle">
@@ -1013,7 +1024,13 @@ export class WargameUI {
     this.el.victoryLayer.classList.remove('hidden');
     this.el.victoryLayer.innerHTML = `
       <div class="panel wg-victory-modal ${isRep ? 'rep' : 'coa'}">
-        <div class="wg-tb-kicker mono">CAMPAIGN RESULT · TURN ${engine.state.turn}</div>
+        <div class="art-banner art-banner-ending">
+          <img src="${esc(getWargameBannerUrl(isRep ? 'victory_rep' : 'victory_coa'))}" alt="${esc(vic.title)}" />
+          <div class="art-banner-shade"></div>
+          <div class="art-banner-meta">
+            <div class="wg-tb-kicker mono">CAMPAIGN RESULT · TURN ${engine.state.turn}</div>
+          </div>
+        </div>
         <h2 class="wg-vic-title">${esc(vic.title)}</h2>
         <p class="wg-vic-summary">${esc(vic.summary)}</p>
         <div class="wg-vic-stats mono">

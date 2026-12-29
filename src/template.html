@@ -78,7 +78,41 @@
       <button id="btn-measure" class="ctrl-btn" type="button" title="參謀部戰術測距儀 (M)">測距</button>
       <button id="btn-reset-view" class="ctrl-btn" type="button" title="重置視角 (R)">重置視角</button>
       <button id="btn-topdown-view" class="ctrl-btn" type="button" title="正俯視 (T)">正俯視</button>
+      <button id="btn-audio" class="ctrl-btn icon-btn" type="button" title="開啟音訊混音台（配樂／音效）" aria-expanded="false">🔊 音訊</button>
       <button id="btn-toggle-layers" class="ctrl-btn icon-btn" type="button" title="展開／折疊圖層面板">圖層</button>
+    </div>
+
+    <div id="audio-popover" class="panel audio-popover hidden" role="dialog" aria-label="音訊混音設定">
+      <div class="audio-pop-head">
+        <div>
+          <div class="audio-pop-kicker mono">AUDIO MIXER · v7.0</div>
+          <div id="audio-bgm-label" class="audio-bgm-label">指揮室前夕（D 小調）</div>
+        </div>
+        <button id="btn-audio-close" class="drawer-close" type="button" aria-label="關閉音訊面板">✕</button>
+      </div>
+      <label class="audio-check-row">
+        <input type="checkbox" id="chk-bgm-enabled" checked />
+        <span>啟用動態背景配樂（隨戰況自動交叉淡變）</span>
+      </label>
+      <div class="audio-slider-row">
+        <span>主音量</span>
+        <input type="range" id="rng-master-vol" min="0" max="100" step="1" value="85" />
+        <span id="val-master-vol" class="mono">85%</span>
+      </div>
+      <div class="audio-slider-row">
+        <span>背景配樂</span>
+        <input type="range" id="rng-bgm-vol" min="0" max="100" step="1" value="42" />
+        <span id="val-bgm-vol" class="mono">42%</span>
+      </div>
+      <div class="audio-slider-row">
+        <span>戰術音效</span>
+        <input type="range" id="rng-sfx-vol" min="0" max="100" step="1" value="78" />
+        <span id="val-sfx-vol" class="mono">78%</span>
+      </div>
+      <div class="audio-pop-foot">
+        <button id="btn-audio-mute" class="ctrl-btn small" type="button">全部靜音</button>
+        <button id="btn-audio-test" class="ctrl-btn small" type="button">試聽音效</button>
+      </div>
     </div>
 
     <div id="layers-panel" class="panel">

@@ -61,6 +61,27 @@ async function build() {
     fs.copyFileSync(previewSrc, distPreviewFile);
   }
 
+  // v7.0 同步多資源目錄（assets/ → dist/assets/）
+  const assetsSrc = path.join(rootDir, 'assets');
+  const distAssetsDir = path.join(distDir, 'assets');
+  let assetCount = 0;
+  let assetBytes = 0;
+  if (fs.existsSync(assetsSrc)) {
+    fs.rmSync(distAssetsDir, { recursive: true, force: true });
+    fs.cpSync(assetsSrc, distAssetsDir, { recursive: true });
+    const walk = (dir) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fp = path.join(dir, ent.name);
+        if (ent.isDirectory()) walk(fp);
+        else {
+          assetCount++;
+          assetBytes += fs.statSync(fp).size;
+        }
+      }
+    };
+    walk(distAssetsDir);
+  }
+
   const bytes = Buffer.byteLength(finalHtml, 'utf8');
   const kb = (bytes / 1024).toFixed(1);
   const mb = (bytes / (1024 * 1024)).toFixed(2);
@@ -68,6 +89,9 @@ async function build() {
   console.log(`[build] 同步輸出部署檔：${distOutFile}`);
   if (fs.existsSync(distPreviewFile)) {
     console.log(`[build] 同步複製預覽圖：${distPreviewFile}`);
+  }
+  if (assetCount > 0) {
+    console.log(`[build] 同步多媒體資產：${assetCount} 個檔案 (${(assetBytes / 1024 / 1024).toFixed(2)} MB) → dist/assets/`);
   }
   console.log(`[build] 檔案大小：${bytes.toLocaleString('en-US')} bytes (${kb} KB / ${mb} MB)`);
   console.log(`[build] 內嵌 JS：${rawJs.length.toLocaleString('en-US')} chars，內嵌 CSS：${safeCss.length.toLocaleString('en-US')} chars`);

@@ -1,0 +1,38 @@
+{
+  "name": "six-year-war-desktop",
+  "version": "1.2.0",
+  "private": true,
+  "description": "《白族戰爭》2.5D 軍事指揮室沙盤 — Electron 桌面版包裝",
+  "main": "main.cjs",
+  "scripts": {
+    "sync-dist": "node -e \"const fs=require('fs'),p=require('path');const src=p.resolve(__dirname,'../dist'),dst=p.resolve(__dirname,'app-dist');fs.rmSync(dst,{recursive:true,force:true});fs.cpSync(src,dst,{recursive:true});console.log('[desktop] 已同步 dist → app-dist');\"",
+    "start": "electron .",
+    "dist:win": "npm run sync-dist && electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "tw.sixyearwar.commandroom",
+    "productName": "白族戰爭・戰略沙盤",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "app-dist/**/*"
+    ],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
