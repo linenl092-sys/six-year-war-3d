@@ -39,8 +39,14 @@ import {
   markScenarioCleared
 } from './saveManager.js';
 import { loadGuideSeen, markGuideSeen } from './guideData.js';
-import { StoryTourController } from './storyTour.js';
-import { TimelapseRecorder } from './timelapseRecorder.js';
+import { bindGlobalShortcuts } from './inputBindings.js';
+import {
+  createDirectorSpectatorController,
+  createModeSwitchController,
+  createStoryTourBridge,
+  createTimelapseBridge,
+  createAudioController
+} from './modeController.js';
 
 const SPEEDS = [1, 2, 4]; // 月／秒 基礎倍率
 const BASE_MONTHS_PER_SEC = 1.6;
@@ -69,18 +75,8 @@ let directorSavesOpen = false;
 let directorSessionLoaded = false;
 let directorArchive = loadDirectorArchive();
 
-// v5.3 總署長 AI 推演觀戰狀態
-let directorSpecActive = false;
-let directorSpecPaused = false;
-let directorSpecSpeed = 1; // 1 | 2 | 4
-let directorSpecStyle = 'random';
-let directorSpecResolvedDoctrine = null;
-let directorSpecDiff = 'standard';
-let directorSpecSetupOpen = false;
-let directorSpecStatus = '';
-let directorSpecTimers = [];
-let directorSpecWasPureNewRun = false;
-let directorSpecAnnouncedEventId = null;
+// v5.3 總署長 AI 推演觀戰狀態由 createDirectorSpectatorController 統一管理
+// （於 gameEngine / soundEngine 初始化後建立）
 
 // v5.3 東大陸輕戰棋互動與觀戰狀態
 let wgSelectedUnitId = null;
@@ -153,14 +149,14 @@ function getUiState() {
     savesOpen: directorSavesOpen,
     saveSlots: directorSavesOpen ? listSaveSlots('director') : [],
     archive: directorArchive,
-    directorSpecActive,
-    directorSpecPaused,
-    directorSpecSpeed,
-    directorSpecStyle,
-    directorSpecResolvedDoctrine,
-    directorSpecDiff,
-    directorSpecSetupOpen,
-    directorSpecStatus
+    directorSpecActive: directorSpec.active,
+    directorSpecPaused: directorSpec.paused,
+    directorSpecSpeed: directorSpec.speed,
+    directorSpecStyle: directorSpec.style,
+    directorSpecResolvedDoctrine: directorSpec.resolvedDoctrine,
+    directorSpecDiff: directorSpec.diff,
+    directorSpecSetupOpen: directorSpec.setupOpen,
+    directorSpecStatus: directorSpec.status
   };
 }
 
@@ -184,192 +180,39 @@ function persistDirectorProgress() {
   }
 }
 
-function stopDirectorSpecTimers() {
-  for (const t of directorSpecTimers) clearTimeout(t);
-  directorSpecTimers = [];
-  directorSpecAnnouncedEventId = null;
-}
-
-function scheduleDirectorSpec(fn, delayMs) {
-  const t = setTimeout(() => {
-    directorSpecTimers = directorSpecTimers.filter((x) => x !== t);
-    if (!gameModeActive || !directorSpecActive || directorSpecPaused) return;
-    fn();
-  }, delayMs);
-  directorSpecTimers.push(t);
-}
-
-function runDirectorSpecStep() {
-  if (!gameModeActive || !directorSpecActive || directorSpecPaused) return;
-  if (gameEngine.state.ending) {
-    stopDirectorSpecTimers();
-    directorSpecActive = false;
-    directorSpecPaused = false;
-    directorSpecStatus = `終局：${gameEngine.state.ending.badge}`;
-    syncGameState();
-    return;
-  }
-
-  const spd = directorSpecSpeed || 1;
-
-  // 若議會表決公報開啟中，短停展示後自動關閉
-  if (gameEngine.state.parliament?.lastVoteResult) {
-    const holdMs = spd === 4 ? 120 : spd === 2 ? 360 : 820;
-    syncGameState();
-    scheduleDirectorSpec(() => {
-      gameEngine.dismissVoteResult();
-      runDirectorSpecStep();
-    }, holdMs);
-    return;
-  }
-
-  // 若尚未定調執政流派，立即依設定定調
-  if (!gameEngine.state.doctrine) {
-    const docId = pickDirectorAiDoctrine(gameEngine, directorSpecResolvedDoctrine || directorSpecStyle);
-    directorSpecResolvedDoctrine = docId;
-    const dRes = gameEngine.selectDoctrine(docId);
-    if (dRes.ok) {
-      directorSpecStatus = `定調【${dRes.doctrine.shortName}】`;
-      persistDirectorProgress();
-      soundEngine.playStamp();
-      syncGameState();
-      scheduleDirectorSpec(runDirectorSpecStep, spd === 4 ? 80 : spd === 2 ? 220 : 480);
-      return;
-    }
-  }
-
-  // 若有待處理事件卡／160 席議會表決卡（只要存在待裁示公文就絕不穿透至 executeTurn）
-  const ev = gameEngine.getCurrentEvent();
-  if (ev) {
+const directorSpec = createDirectorSpectatorController({
+  gameEngine,
+  sound: soundEngine,
+  isGameModeActive: () => gameModeActive,
+  getDoctrineShort: (docId) => RULING_DOCTRINE_BY_ID[docId]?.shortName || docId,
+  pickDoctrine: pickDirectorAiDoctrine,
+  resolveEvent: resolveDirectorAiEvent,
+  planTurn: planDirectorAiTurn,
+  persistProgress: persistDirectorProgress,
+  syncGameState,
+  stopPlayback,
+  loadSaveRaw: loadDirectorSaveRaw,
+  showToast: (msg) => gameUI.showToast(msg),
+  onEnsureEventVisible: () => {
     gameUI.eventCollapsed = false;
-    const alreadyAnnounced = directorSpecAnnouncedEventId === ev.id;
-    directorSpecAnnouncedEventId = ev.id;
-    directorSpecStatus = ev.isParliamentVote
-      ? `議會表決《${ev.title.replace(/[《》]/g, '')}》`
-      : `審閱公文《${ev.title.replace(/[《》]/g, '')}》`;
-    syncGameState();
-    const previewMs = alreadyAnnounced
-      ? (spd === 4 ? 40 : 120)
-      : (spd === 4 ? 140 : spd === 2 ? 380 : 820);
-    scheduleDirectorSpec(() => {
-      const cur = gameEngine.getCurrentEvent();
-      if (!cur) {
-        directorSpecAnnouncedEventId = null;
-        scheduleDirectorSpec(runDirectorSpecStep, 40);
-        return;
-      }
-      const res = resolveDirectorAiEvent(gameEngine, directorSpecResolvedDoctrine || directorSpecStyle);
-      directorSpecAnnouncedEventId = null;
-      if (res.ok) {
-        directorSpecStatus = res.summary;
-        persistDirectorProgress();
-        if (res.isParliamentVote) {
-          if (res.passed) soundEngine.playVotePass();
-          else soundEngine.playVoteFail();
-        } else {
-          soundEngine.playStamp();
-        }
-        syncGameState();
-      }
-      const afterMs = spd === 4 ? 40 : spd === 2 ? 120 : 220;
-      scheduleDirectorSpec(runDirectorSpecStep, afterMs);
-    }, previewMs);
-    return;
-  }
-
-  // 規劃本季內政、配給、政令 LP 與 6 支軍團指令
-  const summaries = planDirectorAiTurn(gameEngine, directorSpecResolvedDoctrine || directorSpecStyle);
-  directorSpecStatus = summaries.length > 0 ? summaries.slice(0, 3).join(' · ') : '維持防線待機';
-  syncGameState();
-
-  const planPauseMs = spd === 4 ? 50 : spd === 2 ? 150 : 320;
-  scheduleDirectorSpec(() => {
-    const execRes = gameEngine.executeTurn();
-    if (!execRes.ok) {
-      // 若因新事件或流派限制暫停執行，回到下一步自動處理
-      scheduleDirectorSpec(runDirectorSpecStep, spd === 4 ? 60 : 180);
-      return;
-    }
-    persistDirectorProgress();
+  },
+  onBeforeStart: () => {
+    selectedUnitId = null;
+    directorArchiveOpen = false;
+    directorDoctrineModalOpen = false;
+    directorGuideOpen = false;
+    gameUI.hideTacticPopover();
+    gameUI.eventCollapsed = false;
+    gameUI.reportCollapsed = false;
+  },
+  onAfterTurnExecute: (execRes, spd, onDone) => {
     selectedUnitId = null;
     runTurnPlayback(execRes, {
       spectatorSpeed: spd,
-      onDone: () => {
-        if (gameModeActive && directorSpecActive && !directorSpecPaused) {
-          scheduleDirectorSpec(runDirectorSpecStep, spd === 4 ? 40 : spd === 2 ? 100 : 180);
-        }
-      }
+      onDone
     });
-  }, planPauseMs);
-}
-
-function startDirectorSpectator({ newRun }) {
-  stopDirectorSpecTimers();
-  stopPlayback(false);
-  selectedUnitId = null;
-  directorArchiveOpen = false;
-  directorDoctrineModalOpen = false;
-  directorGuideOpen = false;
-  directorSpecSetupOpen = false;
-  directorSpecAnnouncedEventId = null;
-  gameUI.hideTacticPopover();
-  gameUI.eventCollapsed = false;
-  gameUI.reportCollapsed = false;
-
-  if (newRun) {
-    directorSpecWasPureNewRun = true;
-    // 不清除玩家手動存檔，以 isSpectator: true 啟動隔離局
-    gameEngine.reset(directorSpecDiff, { isSpectator: true });
-    directorSpecResolvedDoctrine = pickDirectorAiDoctrine(gameEngine, directorSpecStyle);
-    const docShort = RULING_DOCTRINE_BY_ID[directorSpecResolvedDoctrine]?.shortName || directorSpecResolvedDoctrine;
-    directorSpecStatus = `啟動新局觀戰（${docShort}）`;
-  } else {
-    if (gameEngine.state.ending) {
-      gameUI.showToast('本局已終局，請點擊「開新局觀看 AI 推演」');
-      syncGameState();
-      return;
-    }
-    directorSpecWasPureNewRun = false;
-    directorSpecResolvedDoctrine = gameEngine.state.doctrine || pickDirectorAiDoctrine(gameEngine, directorSpecStyle);
-    const docShort = RULING_DOCTRINE_BY_ID[directorSpecResolvedDoctrine]?.shortName || directorSpecResolvedDoctrine;
-    directorSpecStatus = `AI 接管目前進度（${docShort}）`;
   }
-
-  directorSpecActive = true;
-  directorSpecPaused = false;
-  soundEngine.unlock();
-  soundEngine.playTelegraph();
-  syncGameState();
-  scheduleDirectorSpec(runDirectorSpecStep, directorSpecSpeed === 4 ? 80 : 220);
-}
-
-function stopDirectorSpectator({ restoreSave = false, toastMsg = '' } = {}) {
-  stopDirectorSpecTimers();
-  stopPlayback(false);
-  const wasPure = directorSpecWasPureNewRun;
-  directorSpecActive = false;
-  directorSpecPaused = false;
-  directorSpecSetupOpen = false;
-  directorSpecAnnouncedEventId = null;
-  directorSpecStatus = '';
-  directorSpecWasPureNewRun = false;
-
-  if (restoreSave && wasPure) {
-    const savedRaw = loadDirectorSaveRaw();
-    if (savedRaw && !savedRaw?.state?.ending) {
-      const loadRes = gameEngine.loadSerializedState(savedRaw);
-      if (!loadRes.ok) gameEngine.reset('standard');
-    } else {
-      gameEngine.reset('standard');
-    }
-  } else if (!restoreSave) {
-    gameEngine.setSpectatorMode(false);
-    persistDirectorProgress();
-  }
-
-  if (toastMsg) gameUI.showToast(toastMsg);
-  syncGameState();
-}
+});
 
 function syncGameState() {
   if (!gameModeActive) return;
@@ -501,7 +344,7 @@ function runTurnPlayback(result, opts = {}) {
 }
 
 function handleGameUnitSelect(unitId, clientX = null, clientY = null) {
-  if (!gameModeActive || isPlayingTurn || directorSpecActive) return;
+  if (!gameModeActive || isPlayingTurn || directorSpec.active) return;
   const u = gameEngine.state.units[unitId];
   if (!u || !u.unlocked || u.strength <= 0) return;
   const fromMapClick = Number.isFinite(clientX) && Number.isFinite(clientY);
@@ -524,7 +367,7 @@ function handleGameUnitSelect(unitId, clientX = null, clientY = null) {
 }
 
 function handleGameTargetSelect(theaterId, clientX, clientY) {
-  if (!gameModeActive || isPlayingTurn || directorSpecActive) return;
+  if (!gameModeActive || isPlayingTurn || directorSpec.active) return;
   if (gameEngine.getCurrentEvent()) {
     gameUI.showToast('請先裁示本季議會公文。');
     return;
@@ -1849,7 +1692,7 @@ const gameUI = new GameUI({
     syncGameState();
   },
   onSaveSlot: (slotId, label) => {
-    if (directorSpecActive || isPlayingTurn) {
+    if (directorSpec.active || isPlayingTurn) {
       gameUI.showToast('AI 觀戰或演播期間暫無法手動存檔。');
       return;
     }
@@ -2045,16 +1888,12 @@ const gameUI = new GameUI({
     syncGameState();
   },
   onOpenSpecSetup: () => {
-    if (directorSpecActive) {
-      directorSpecPaused = true;
-      stopDirectorSpecTimers();
-      stopPlayback(false);
-    }
+    directorSpec.pauseSilently();
     directorArchiveOpen = false;
     directorDoctrineModalOpen = false;
     directorGuideOpen = false;
-    directorSpecDiff = gameEngine.difficulty || 'standard';
-    directorSpecSetupOpen = true;
+    directorSpec.diff = gameEngine.difficulty || 'standard';
+    directorSpec.setupOpen = true;
     soundEngine.playStamp();
     syncGameState();
   },
@@ -2064,7 +1903,7 @@ const gameUI = new GameUI({
       closeDirectorGuide();
       return;
     }
-    directorSpecSetupOpen = false;
+    directorSpec.setupOpen = false;
     gameUI.guideTabIndex = 0;
     directorGuideOpen = true;
     soundEngine.playStamp();
@@ -2072,55 +1911,39 @@ const gameUI = new GameUI({
   },
   onCloseGuide: () => closeDirectorGuide(),
   onCloseSpecSetup: () => {
-    directorSpecSetupOpen = false;
+    directorSpec.setupOpen = false;
     syncGameState();
   },
   onPickSpecStyle: (styleId) => {
     if (!DIRECTOR_AI_STYLE_BY_ID[styleId]) return;
-    directorSpecStyle = styleId;
+    directorSpec.style = styleId;
     soundEngine.playStamp();
     syncGameState();
   },
   onPickSpecDiff: (diffId) => {
     if (!GAME_DIFFICULTIES[diffId]) return;
-    directorSpecDiff = diffId;
+    directorSpec.diff = diffId;
     soundEngine.playStamp();
     syncGameState();
   },
-  onStartSpecNew: () => startDirectorSpectator({ newRun: true }),
-  onStartSpecTakeover: () => startDirectorSpectator({ newRun: false }),
+  onStartSpecNew: () => directorSpec.start({ newRun: true }),
+  onStartSpecTakeover: () => directorSpec.start({ newRun: false }),
   onToggleSpecPause: () => {
-    if (!directorSpecActive) return;
-    directorSpecPaused = !directorSpecPaused;
-    if (directorSpecPaused) {
-      stopDirectorSpecTimers();
-      stopPlayback(false);
-      soundEngine.playStamp();
-      syncGameState();
-    } else {
-      stopDirectorSpecTimers();
-      soundEngine.playStamp();
-      syncGameState();
-      scheduleDirectorSpec(runDirectorSpecStep, 80);
-    }
+    directorSpec.togglePause();
   },
   onCycleSpecSpeed: () => {
-    const order = [1, 2, 4];
-    directorSpecSpeed = order[(order.indexOf(directorSpecSpeed) + 1) % order.length];
-    soundEngine.playStamp();
-    gameUI.showToast(`總署長觀戰速度：${directorSpecSpeed}×${directorSpecSpeed === 4 ? '（極速快覽）' : ''}`);
-    syncGameState();
+    directorSpec.cycleSpeed();
   },
   onSpecTakeover: () => {
-    stopDirectorSpectator({ restoreSave: false, toastMsg: '已接管指揮，切回手動操作並恢復存檔' });
+    directorSpec.stop({ restoreSave: false, toastMsg: '已接管指揮，切回手動操作並恢復存檔' });
   },
   onSpecStop: () => {
-    stopDirectorSpectator({
+    directorSpec.stop({
       restoreSave: true,
-      toastMsg: directorSpecWasPureNewRun ? '已結束 AI 觀戰並還原先前進度' : '已結束 AI 代打，恢復手動指揮'
+      toastMsg: directorSpec.wasPureNewRun ? '已結束 AI 觀戰並還原先前進度' : '已結束 AI 代打，恢復手動指揮'
     });
   },
-  onRestartSpec: () => startDirectorSpectator({ newRun: true }),
+  onRestartSpec: () => directorSpec.start({ newRun: true }),
   onSkipPlayback: () => {
     stopPlayback(true);
   },
@@ -2182,14 +2005,16 @@ const gameUI = new GameUI({
   }
 });
 
-function setActiveMode(nextMode) {
-  const target = (nextMode === 'director' || nextMode === 'wargame') ? nextMode : 'historical';
-  if (target === activeMode) return;
-
-  const prevMode = activeMode;
-
-  // 僅在離開史實模式時記住月份
-  if (prevMode === 'historical') {
+const { setActiveMode, setGameMode, setWargameMode } = createModeSwitchController({
+  btnGameMode,
+  btnWargameMode,
+  getActiveMode: () => activeMode,
+  setActiveModeState: (target) => {
+    activeMode = target;
+    gameModeActive = target === 'director';
+    wargameModeActive = target === 'wargame';
+  },
+  onExitHistorical: () => {
     savedHistoricalMonth = currentMonth;
     if (storyTour.active) stopStoryTour();
     if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
@@ -2204,22 +2029,18 @@ function setActiveMode(nextMode) {
     document.body.classList.remove('mobile-layers-open', 'measure-mode-active', 'timelapse-recording');
     ui.syncTroopLabels([], scene.getCameraDistance());
     scene.setSelected(null);
-  } else if (prevMode === 'director') {
-    stopDirectorSpecTimers();
-    if (directorSpecActive && directorSpecWasPureNewRun) {
+  },
+  onExitDirector: () => {
+    if (directorSpec.resetOnModeExit()) {
       directorSessionLoaded = false;
     }
-    directorSpecActive = false;
-    directorSpecPaused = false;
-    directorSpecSetupOpen = false;
     directorGuideOpen = false;
-    directorSpecAnnouncedEventId = null;
-    directorSpecWasPureNewRun = false;
     stopPlayback(false);
     selectedUnitId = null;
     gameUI.hide();
     scene.setGameVisualState(null);
-  } else if (prevMode === 'wargame') {
+  },
+  onExitWargame: () => {
     stopWgReplay(false);
     stopWgAiTimers();
     wgGuideOpen = false;
@@ -2227,19 +2048,15 @@ function setActiveMode(nextMode) {
     clearWgTargetModes();
     wargameUI.hide();
     scene.setWargameVisualState(null);
-  }
-
-  ui.updateTooltip(null, 0, 0);
-  activeMode = target;
-  gameModeActive = target === 'director';
-  wargameModeActive = target === 'wargame';
-
-  btnGameMode?.classList.toggle('active', gameModeActive);
-  if (btnGameMode) btnGameMode.textContent = gameModeActive ? '返回史實' : '總署長模式';
-  btnWargameMode?.classList.toggle('active', wargameModeActive);
-  if (btnWargameMode) btnWargameMode.textContent = wargameModeActive ? '返回史實' : '東大陸戰棋';
-
-  if (target === 'director') {
+  },
+  onBeforeEnterMode: (target) => {
+    ui.updateTooltip(null, 0, 0);
+    btnGameMode?.classList.toggle('active', target === 'director');
+    if (btnGameMode) btnGameMode.textContent = target === 'director' ? '返回史實' : '總署長模式';
+    btnWargameMode?.classList.toggle('active', target === 'wargame');
+    if (btnWargameMode) btnWargameMode.textContent = target === 'wargame' ? '返回史實' : '東大陸戰棋';
+  },
+  onEnterDirector: () => {
     gameUI.show();
     soundEngine.unlock();
     directorArchive = loadDirectorArchive();
@@ -2260,7 +2077,7 @@ function setActiveMode(nextMode) {
         }
       }
     }
-    if (!directorSpecActive && !gameEngine.state.ending && gameEngine.state.turn === 1 && !loadGuideSeen().director) {
+    if (!directorSpec.active && !gameEngine.state.ending && gameEngine.state.turn === 1 && !loadGuideSeen().director) {
       gameUI.guideTabIndex = 0;
       directorGuideOpen = true;
     }
@@ -2269,28 +2086,19 @@ function setActiveMode(nextMode) {
     if (resumedLabel) {
       gameUI.showToast(`已續接上次總署進度（${resumedLabel}）`);
     }
-  } else if (target === 'wargame') {
+  },
+  onEnterWargame: () => {
     wargameUI.show();
     soundEngine.unlock();
     refreshWgSavedSummary();
     if (!wgHasStarted) wgShowSetup = true;
     syncWargameState();
-  } else {
+  },
+  onEnterHistorical: () => {
     lastUiMonth = -1;
     setMonth(savedHistoricalMonth);
   }
-}
-
-function setGameMode(enabled) {
-  setActiveMode(enabled ? 'director' : 'historical');
-}
-
-function setWargameMode(enabled) {
-  setActiveMode(enabled ? 'wargame' : 'historical');
-}
-
-btnGameMode?.addEventListener('click', () => setGameMode(!gameModeActive));
-btnWargameMode?.addEventListener('click', () => setWargameMode(!wargameModeActive));
+});
 
 function setMeasureMode(enabled) {
   measureMode = Boolean(enabled);
@@ -2383,270 +2191,57 @@ function showSandboxToast(msg, durationMs = 3400) {
 }
 
 // ---------- v6.0 劇院自動運鏡導覽（Story Tour）整合 ----------
-const elTourBar = document.getElementById('story-tour-bar');
-const elTourBadge = document.getElementById('tour-badge');
-const elTourMonth = document.getElementById('tour-month');
-const elTourDots = document.getElementById('tour-dots');
-const elTourTitle = document.getElementById('tour-title');
-const elTourCaption = document.getElementById('tour-caption');
-const elTourFill = document.getElementById('tour-progress-fill');
-const btnStoryTour = document.getElementById('btn-story-tour');
-const btnTourPrev = document.getElementById('btn-tour-prev');
-const btnTourPause = document.getElementById('btn-tour-pause');
-const btnTourNext = document.getElementById('btn-tour-next');
-const btnTourResumeCam = document.getElementById('btn-tour-resume-cam');
-const btnTourExit = document.getElementById('btn-tour-exit');
-
-let tourSavedState = null;
-
-function formatTourMonth(m) {
-  const rounded = Math.round(m);
-  if (rounded <= 0) return '第 0 年（戰前）';
-  const y = Math.floor((rounded - 1) / 12) + 1;
-  const mo = ((rounded - 1) % 12) + 1;
-  return `第 ${y} 年 ${String(mo).padStart(2, '0')} 月`;
-}
-
-function renderStoryTourUI(snap) {
-  if (!elTourBar) return;
-  if (!snap.active) {
-    elTourBar.classList.add('hidden');
-    document.body.classList.remove('story-tour-active');
-    btnStoryTour?.classList.remove('active');
-    return;
-  }
-  elTourBar.classList.remove('hidden');
-  document.body.classList.add('story-tour-active');
-  btnStoryTour?.classList.add('active');
-
-  const ch = snap.chapter;
-  elTourBadge.textContent = ch.badge;
-  elTourBadge.className = `tour-badge phase-${ch.phase}`;
-  elTourMonth.textContent = formatTourMonth(currentMonth);
-  elTourTitle.textContent = `${ch.index + 1}/${snap.chapterCount}・${ch.title}`;
-  elTourCaption.textContent = ch.caption;
-  elTourFill.style.width = `${Math.round(snap.progress * 100)}%`;
-  btnTourPause.textContent = snap.paused ? '▶ 繼續' : '❚❚ 暫停';
-  btnTourResumeCam?.classList.toggle('hidden', !snap.manualCameraHold);
-
-  if (elTourDots) {
-    if (elTourDots.childElementCount !== snap.chapterCount) {
-      elTourDots.innerHTML = '';
-      for (let i = 0; i < snap.chapterCount; i++) {
-        const dot = document.createElement('button');
-        dot.type = 'button';
-        dot.className = 'tour-dot';
-        dot.title = `跳至第 ${i + 1} 章：${storyTour.chapters[i]?.title || ''}`;
-        dot.addEventListener('click', () => {
-          storyTour.goToChapter(i, true);
-          soundEngine.playStamp();
-        });
-        elTourDots.appendChild(dot);
-      }
+const {
+  storyTour,
+  start: startStoryTour,
+  stop: stopStoryTour
+} = createStoryTourBridge({
+  scene,
+  ui,
+  soundEngine,
+  getActiveMode: () => activeMode,
+  getCurrentMonth: () => currentMonth,
+  isRecording: () => timelapseRecorder.isRecording(),
+  setMapMode,
+  setMonth,
+  showSandboxToast,
+  prepareHistoricalOverlay: () => {
+    if (playing) {
+      playing = false;
+      ui.setPlaying(false);
     }
-    Array.from(elTourDots.children).forEach((dot, idx) => {
-      dot.classList.toggle('active', idx === snap.chapterIndex);
-      dot.classList.toggle('done', idx < snap.chapterIndex);
-    });
-  }
-}
-
-const storyTour = new StoryTourController({
-  onApplyShot: (ch) => {
-    if (ch.mapMode) setMapMode(ch.mapMode);
-    if (typeof ch.popDots === 'boolean') {
-      scene.setLayers({ popDots: ch.popDots });
-      ui.setLayerCheckbox('popDots', ch.popDots);
-    }
-    if (!ch.keepCamera) {
-      scene.flyToTourShot(ch.targetSvg, ch.camOffset, 1350, ch.orbitDriftRad, ch.durationSec);
-    }
-  },
-  onMonthTick: (m) => {
-    setMonth(m);
-    if (elTourMonth) elTourMonth.textContent = formatTourMonth(m);
-  },
-  onProgressTick: (frac) => {
-    if (elTourFill) elTourFill.style.width = `${Math.round(frac * 100)}%`;
-  },
-  onStateChange: (snap) => renderStoryTourUI(snap),
-  onComplete: () => {
-    showSandboxToast('劇院導覽播放完畢，可自由拖曳視角或按 Esc 退出', 4200);
+    if (measureMode) setMeasureMode(false);
+    ui.closeGuide();
+    ui.closeDrawer();
+    ui.setLayersPanelVisible(false);
+    scene.setSelected(null);
   }
 });
-
-function startStoryTour() {
-  if (activeMode !== 'historical' || timelapseRecorder.isRecording()) return;
-  if (playing) {
-    playing = false;
-    ui.setPlaying(false);
-  }
-  if (measureMode) setMeasureMode(false);
-  ui.closeGuide();
-  ui.closeDrawer();
-  ui.setLayersPanelVisible(false);
-  scene.setSelected(null);
-
-  tourSavedState = {
-    month: currentMonth,
-    mapMode: ui.mapMode,
-    popDots: Boolean(scene.layers.popDots),
-    camera: scene.getCameraState()
-  };
-  soundEngine.playTelegraph();
-  storyTour.start(0);
-}
-
-function stopStoryTour() {
-  if (!storyTour.active) return;
-  storyTour.stop(true);
-  scene.stopTourDrift();
-  renderStoryTourUI(storyTour.getSnapshot());
-  if (tourSavedState) {
-    setMapMode(tourSavedState.mapMode);
-    scene.setLayers({ popDots: tourSavedState.popDots });
-    ui.setLayerCheckbox('popDots', tourSavedState.popDots);
-    setMonth(tourSavedState.month);
-    scene.restoreCameraState(tourSavedState.camera, 620);
-    tourSavedState = null;
-  }
-}
-
-btnStoryTour?.addEventListener('click', () => {
-  if (storyTour.active) stopStoryTour();
-  else startStoryTour();
-});
-btnTourPrev?.addEventListener('click', () => storyTour.stepChapter(-1));
-btnTourPause?.addEventListener('click', () => storyTour.togglePause());
-btnTourNext?.addEventListener('click', () => storyTour.stepChapter(1));
-btnTourResumeCam?.addEventListener('click', () => storyTour.resumeCamera());
-btnTourExit?.addEventListener('click', () => stopStoryTour());
 
 // ---------- v6.0 0–72 月戰史縮時錄影匯出整合 ----------
-const elTlModal = document.getElementById('timelapse-modal');
-const elTlError = document.getElementById('tl-error');
-const elTlStatus = document.getElementById('timelapse-status-pill');
-const elTlStatusText = document.getElementById('tl-status-text');
-const btnTimelapse = document.getElementById('btn-timelapse');
-const btnTlClose = document.getElementById('btn-tl-close');
-const btnTlCancel = document.getElementById('btn-tl-cancel');
-const btnTlStart = document.getElementById('btn-tl-start');
-const btnTlAbort = document.getElementById('btn-tl-abort');
-
-const tlOptions = {
-  resolution: '720p',
-  durationSec: 24,
-  cameraMode: 'cinematic'
-};
-let tlSavedState = null;
-
-function openTimelapseModal() {
-  if (activeMode !== 'historical' || timelapseRecorder.isRecording()) return;
-  if (storyTour.active) stopStoryTour();
-  elTlError?.classList.add('hidden');
-  elTlModal?.classList.remove('hidden');
-  soundEngine.playStamp();
-}
-
-function closeTimelapseModal() {
-  elTlModal?.classList.add('hidden');
-}
-
-elTlModal?.querySelectorAll('.tl-seg').forEach((seg) => {
-  const group = seg.dataset.tlGroup;
-  seg.querySelectorAll('.tl-chip').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      seg.querySelectorAll('.tl-chip').forEach((c) => c.classList.remove('active'));
-      chip.classList.add('active');
-      const val = chip.dataset.tlVal;
-      tlOptions[group] = group === 'durationSec' ? Number(val) : val;
-    });
-  });
-});
-
-const timelapseRecorder = new TimelapseRecorder({
-  onBegin: (opts) => {
-    tlSavedState = {
-      month: currentMonth,
-      camera: scene.getCameraState(),
-      popDots: Boolean(scene.layers.popDots)
-    };
+const {
+  timelapseRecorder,
+  openModal: openTimelapseModal,
+  closeModal: closeTimelapseModal,
+  isModalOpen: isTimelapseModalOpen
+} = createTimelapseBridge({
+  scene,
+  ui,
+  soundEngine,
+  getActiveMode: () => activeMode,
+  getCurrentMonth: () => currentMonth,
+  isTourActive: () => storyTour.active,
+  stopStoryTour,
+  setMonth,
+  showSandboxToast,
+  prepareForRecording: () => {
     if (playing) {
       playing = false;
       ui.setPlaying(false);
     }
     ui.closeDrawer();
     ui.setLayersPanelVisible(false);
-    if (opts.usePopDots) {
-      scene.setLayers({ popDots: true });
-      ui.setLayerCheckbox('popDots', true);
-    }
-    if (opts.cameraMode === 'overview') {
-      scene.setCameraInstant({ x: 540, y: 318 }, { x: 0, y: 66, z: 62 });
-    } else if (opts.cameraMode === 'topdown') {
-      scene.setCameraInstant({ x: 540, y: 310 }, { x: 0, y: 96, z: 3.5 });
-    } else if (opts.cameraMode === 'cinematic') {
-      scene.setCameraInstant({ x: 540, y: 318 }, { x: 0, y: 66, z: 62 });
-    }
-    setMonth(0);
-    document.body.classList.add('timelapse-recording');
-    elTlStatus?.classList.remove('hidden');
-    if (elTlStatusText) elTlStatusText.textContent = '錄製中 0% · 第 0 年（戰前）';
-    btnTimelapse?.classList.add('active');
-  },
-  onSetMonth: (m) => setMonth(m),
-  onSetCameraInstant: (targetSvg, offset) => scene.setCameraInstant(targetSvg, offset),
-  onProgress: (pct, m) => {
-    if (elTlStatusText) elTlStatusText.textContent = `錄製中 ${pct}% · ${formatTourMonth(m)}`;
-  },
-  onRestore: () => {
-    document.body.classList.remove('timelapse-recording');
-    elTlStatus?.classList.add('hidden');
-    btnTimelapse?.classList.remove('active');
-    if (tlSavedState) {
-      setMonth(tlSavedState.month);
-      scene.setLayers({ popDots: tlSavedState.popDots });
-      ui.setLayerCheckbox('popDots', tlSavedState.popDots);
-      scene.restoreCameraState(tlSavedState.camera, 480);
-      tlSavedState = null;
-    }
-  },
-  onFinished: ({ filename, sizeMb, durationSec }) => {
-    showSandboxToast(`縮時影片匯出完成：${filename}（${sizeMb} MB · ${durationSec}s）`, 5200);
-  },
-  onCancelled: () => {
-    showSandboxToast('已取消縮時錄影');
   }
-});
-
-btnTimelapse?.addEventListener('click', () => {
-  if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
-  else openTimelapseModal();
-});
-btnTlClose?.addEventListener('click', closeTimelapseModal);
-btnTlCancel?.addEventListener('click', closeTimelapseModal);
-elTlModal?.addEventListener('click', (e) => {
-  if (e.target === elTlModal) closeTimelapseModal();
-});
-btnTlAbort?.addEventListener('click', () => timelapseRecorder.cancel());
-btnTlStart?.addEventListener('click', () => {
-  const res = timelapseRecorder.start({
-    ...tlOptions,
-    drawLabels: Boolean(document.getElementById('chk-tl-labels')?.checked),
-    drawCaptions: Boolean(document.getElementById('chk-tl-captions')?.checked),
-    usePopDots: Boolean(document.getElementById('chk-tl-popdots')?.checked)
-  });
-  if (!res.ok) {
-    if (elTlError) {
-      elTlError.textContent = res.reason;
-      elTlError.classList.remove('hidden');
-    } else {
-      showSandboxToast(res.reason, 4500);
-    }
-    return;
-  }
-  closeTimelapseModal();
-  soundEngine.playTelegraph();
 });
 
 function playbackLoop(now) {
@@ -2669,29 +2264,16 @@ function playbackLoop(now) {
 }
 requestAnimationFrame(playbackLoop);
 
-window.addEventListener('keydown', (e) => {
-  const tag = e.target?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-    if (e.code === 'Escape') {
-      e.target.blur();
-      ui.closeDrawer();
-      scene.setSelected(null);
-    }
-    return;
-  }
-
-  if (e.key === 'g' || e.key === 'G') {
-    setGameMode(!gameModeActive);
-    return;
-  }
-
-  if (e.key === 'w' || e.key === 'W') {
-    setWargameMode(!wargameModeActive);
-    return;
-  }
-
-  if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    e.preventDefault();
+bindGlobalShortcuts({
+  isWargameMode: () => wargameModeActive,
+  isGameMode: () => gameModeActive,
+  toggleGameMode: () => setGameMode(!gameModeActive),
+  toggleWargameMode: () => setWargameMode(!wargameModeActive),
+  closeDrawerAndClearSelection: () => {
+    ui.closeDrawer();
+    scene.setSelected(null);
+  },
+  toggleGuideForActiveMode: () => {
     if (activeMode === 'historical') {
       ui.toggleGuide();
       soundEngine.playStamp();
@@ -2700,7 +2282,7 @@ window.addEventListener('keydown', (e) => {
         if (directorGuideOpen) {
           closeDirectorGuide();
         } else {
-          directorSpecSetupOpen = false;
+          directorSpec.setupOpen = false;
           gameUI.guideTabIndex = 0;
           directorGuideOpen = true;
           soundEngine.playStamp();
@@ -2717,10 +2299,8 @@ window.addEventListener('keydown', (e) => {
         syncWargameState();
       }
     }
-    return;
-  }
-
-  if (wargameModeActive) {
+  },
+  handleWargameKeyDown: (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       if (!wgShowSetup && !wgGuideOpen && !wgSavesOpen && !wgReplayActive && !wgAiBusy && !wargameEngine.state.victory && wargameEngine.isHumanTurn()) {
         e.preventDefault();
@@ -2868,14 +2448,11 @@ window.addEventListener('keydown', (e) => {
       soundEngine.playTelegraph();
       syncWargameState();
       runWgAiTurnIfNeeded();
-      return;
     }
-    return;
-  }
-
-  if (gameModeActive) {
+  },
+  handleDirectorKeyDown: (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      if (!isPlayingTurn && !directorSpecActive && !directorSavesOpen && gameEngine.canUndoPlan()) {
+      if (!isPlayingTurn && !directorSpec.active && !directorSavesOpen && gameEngine.canUndoPlan()) {
         e.preventDefault();
         const res = gameEngine.undoLastPlanAction();
         if (res.ok) {
@@ -2891,19 +2468,9 @@ window.addEventListener('keydown', (e) => {
       scene.resetView();
     } else if (e.key === 't' || e.key === 'T') {
       scene.topDownView();
-    } else if (e.code === 'Space' && directorSpecActive) {
+    } else if (e.code === 'Space' && directorSpec.active) {
       e.preventDefault();
-      directorSpecPaused = !directorSpecPaused;
-      if (directorSpecPaused) {
-        stopDirectorSpecTimers();
-        stopPlayback(false);
-        syncGameState();
-      } else {
-        stopDirectorSpecTimers();
-        soundEngine.playStamp();
-        syncGameState();
-        scheduleDirectorSpec(runDirectorSpecStep, 80);
-      }
+      directorSpec.togglePause({ withSound: true });
     } else if (e.code === 'Space' && isPlayingTurn) {
       e.preventDefault();
       stopPlayback(true);
@@ -2913,8 +2480,8 @@ window.addEventListener('keydown', (e) => {
         syncGameState();
       } else if (directorGuideOpen) {
         closeDirectorGuide();
-      } else if (directorSpecSetupOpen) {
-        directorSpecSetupOpen = false;
+      } else if (directorSpec.setupOpen) {
+        directorSpec.setupOpen = false;
         syncGameState();
       } else if (isPlayingTurn) {
         stopPlayback(true);
@@ -2938,81 +2505,81 @@ window.addEventListener('keydown', (e) => {
         gameUI.render(gameEngine, getUiState());
       }
     }
-    return;
-  }
-
-  if (e.key === 'c' || e.key === 'C') {
-    if (activeMode === 'historical' && !timelapseRecorder.isRecording()) {
-      if (storyTour.active) stopStoryTour();
-      else startStoryTour();
+  },
+  handleHistoricalKeyDown: (e) => {
+    if (e.key === 'c' || e.key === 'C') {
+      if (activeMode === 'historical' && !timelapseRecorder.isRecording()) {
+        if (storyTour.active) stopStoryTour();
+        else startStoryTour();
+      }
+      return;
     }
-    return;
-  }
 
-  if (e.key === 'v' || e.key === 'V') {
-    if (activeMode === 'historical') {
-      if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
-      else if (elTlModal && !elTlModal.classList.contains('hidden')) closeTimelapseModal();
-      else openTimelapseModal();
+    if (e.key === 'v' || e.key === 'V') {
+      if (activeMode === 'historical') {
+        if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
+        else if (isTimelapseModalOpen()) closeTimelapseModal();
+        else openTimelapseModal();
+      }
+      return;
     }
-    return;
-  }
 
-  if (storyTour.active && activeMode === 'historical') {
+    if (storyTour.active && activeMode === 'historical') {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        storyTour.togglePause();
+      } else if (e.code === 'ArrowLeft') {
+        storyTour.stepChapter(-1);
+      } else if (e.code === 'ArrowRight') {
+        storyTour.stepChapter(1);
+      } else if (e.code === 'Escape') {
+        stopStoryTour();
+      }
+      return;
+    }
+
+    if (isTimelapseModalOpen()) {
+      if (e.code === 'Escape') closeTimelapseModal();
+      return;
+    }
+
     if (e.code === 'Space') {
       e.preventDefault();
-      storyTour.togglePause();
-    } else if (e.code === 'ArrowLeft') {
-      storyTour.stepChapter(-1);
-    } else if (e.code === 'ArrowRight') {
-      storyTour.stepChapter(1);
+      if (!playing && currentMonth >= 72) setMonth(0);
+      playing = !playing;
+      lastTickMs = performance.now();
+      ui.setPlaying(playing);
+    } else if (e.key === 'r' || e.key === 'R') {
+      scene.resetView();
+    } else if (e.key === 't' || e.key === 'T') {
+      scene.topDownView();
+    } else if (e.key === 'm' || e.key === 'M') {
+      setMeasureMode(!measureMode);
     } else if (e.code === 'Escape') {
-      stopStoryTour();
+      if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
+      else if (ui.isGuideOpen()) ui.closeGuide();
+      else if (measureMode) setMeasureMode(false);
+      else {
+        ui.closeDrawer();
+        scene.setSelected(null);
+      }
+    } else if (e.code === 'ArrowLeft') {
+      playing = false;
+      ui.setPlaying(false);
+      setMonth(Math.round(currentMonth) - 1);
+    } else if (e.code === 'ArrowRight') {
+      playing = false;
+      ui.setPlaying(false);
+      setMonth(Math.round(currentMonth) + 1);
+    } else if (e.key === '1') {
+      setMapMode('political');
+    } else if (e.key === '2') {
+      setMapMode('factions');
+    } else if (e.key === '3') {
+      setMapMode('ethnic');
+    } else if (e.key === '4') {
+      setMapMode('casualty');
     }
-    return;
-  }
-
-  if (elTlModal && !elTlModal.classList.contains('hidden')) {
-    if (e.code === 'Escape') closeTimelapseModal();
-    return;
-  }
-
-  if (e.code === 'Space') {
-    e.preventDefault();
-    if (!playing && currentMonth >= 72) setMonth(0);
-    playing = !playing;
-    lastTickMs = performance.now();
-    ui.setPlaying(playing);
-  } else if (e.key === 'r' || e.key === 'R') {
-    scene.resetView();
-  } else if (e.key === 't' || e.key === 'T') {
-    scene.topDownView();
-  } else if (e.key === 'm' || e.key === 'M') {
-    setMeasureMode(!measureMode);
-  } else if (e.code === 'Escape') {
-    if (timelapseRecorder.isRecording()) timelapseRecorder.cancel();
-    else if (ui.isGuideOpen()) ui.closeGuide();
-    else if (measureMode) setMeasureMode(false);
-    else {
-      ui.closeDrawer();
-      scene.setSelected(null);
-    }
-  } else if (e.code === 'ArrowLeft') {
-    playing = false;
-    ui.setPlaying(false);
-    setMonth(Math.round(currentMonth) - 1);
-  } else if (e.code === 'ArrowRight') {
-    playing = false;
-    ui.setPlaying(false);
-    setMonth(Math.round(currentMonth) + 1);
-  } else if (e.key === '1') {
-    setMapMode('political');
-  } else if (e.key === '2') {
-    setMapMode('factions');
-  } else if (e.key === '3') {
-    setMapMode('ethnic');
-  } else if (e.key === '4') {
-    setMapMode('casualty');
   }
 });
 
@@ -3026,104 +2593,17 @@ if (window.location.protocol === 'file:') {
 }
 
 // ---------- v7.0 動態配樂氛圍切換 & 全域音訊混音面板 ----------
-function resolveBgmMood() {
-  if (activeMode === 'wargame') {
-    if (wargameEngine?.state?.victory) return 'ending';
-    return 'wargame';
+const { updateDynamicBgm } = createAudioController({
+  soundEngine,
+  gameEngine,
+  wargameEngine,
+  getActiveMode: () => activeMode,
+  getCurrentMonth: () => currentMonth,
+  onMuteChanged: () => {
+    if (gameModeActive) syncGameState();
+    if (wargameModeActive) syncWargameState();
   }
-  if (activeMode === 'director') {
-    const s = gameEngine?.state;
-    if (s?.ending) return 'ending';
-    if (s?.difficulty === 'inferno' || (s?.magicThreat || 0) >= 65 || (s?.inflation || 0) >= 180) {
-      return 'crisis';
-    }
-    if ((s?.turn || 1) >= 9) return 'tension';
-    return 'command';
-  }
-  if (currentMonth >= 68) return 'ending';
-  if (currentMonth >= 36) return 'crisis';
-  if (currentMonth >= 12) return 'tension';
-  return 'command';
-}
-
-function updateDynamicBgm() {
-  soundEngine.setBgmMood(resolveBgmMood());
-}
-
-const btnAudio = document.getElementById('btn-audio');
-const audioPopover = document.getElementById('audio-popover');
-const btnAudioClose = document.getElementById('btn-audio-close');
-const audioBgmLabel = document.getElementById('audio-bgm-label');
-const chkBgmEnabled = document.getElementById('chk-bgm-enabled');
-const rngMasterVol = document.getElementById('rng-master-vol');
-const rngBgmVol = document.getElementById('rng-bgm-vol');
-const rngSfxVol = document.getElementById('rng-sfx-vol');
-const valMasterVol = document.getElementById('val-master-vol');
-const valBgmVol = document.getElementById('val-bgm-vol');
-const valSfxVol = document.getElementById('val-sfx-vol');
-const btnAudioMute = document.getElementById('btn-audio-mute');
-const btnAudioTest = document.getElementById('btn-audio-test');
-
-function syncAudioPopoverUI(snap = soundEngine.getSettings()) {
-  if (btnAudio) {
-    btnAudio.textContent = snap.muted ? '🔇 靜音' : '🔊 音訊';
-    btnAudio.classList.toggle('active', !audioPopover?.classList.contains('hidden'));
-  }
-  if (audioBgmLabel) audioBgmLabel.textContent = snap.currentBgmLabel || '—';
-  if (chkBgmEnabled) chkBgmEnabled.checked = Boolean(snap.bgmEnabled);
-  if (rngMasterVol) rngMasterVol.value = String(Math.round(snap.masterVol * 100));
-  if (rngBgmVol) rngBgmVol.value = String(Math.round(snap.bgmVol * 100));
-  if (rngSfxVol) rngSfxVol.value = String(Math.round(snap.sfxVol * 100));
-  if (valMasterVol) valMasterVol.textContent = `${Math.round(snap.masterVol * 100)}%`;
-  if (valBgmVol) valBgmVol.textContent = `${Math.round(snap.bgmVol * 100)}%`;
-  if (valSfxVol) valSfxVol.textContent = `${Math.round(snap.sfxVol * 100)}%`;
-  if (btnAudioMute) btnAudioMute.textContent = snap.muted ? '解除靜音' : '全部靜音';
-}
-
-soundEngine.onChange((snap) => {
-  syncAudioPopoverUI(snap);
 });
-
-btnAudio?.addEventListener('click', () => {
-  soundEngine.unlock();
-  const willShow = audioPopover?.classList.contains('hidden');
-  audioPopover?.classList.toggle('hidden', !willShow);
-  btnAudio.setAttribute('aria-expanded', willShow ? 'true' : 'false');
-  syncAudioPopoverUI();
-});
-btnAudioClose?.addEventListener('click', () => {
-  audioPopover?.classList.add('hidden');
-  btnAudio?.setAttribute('aria-expanded', 'false');
-  syncAudioPopoverUI();
-});
-chkBgmEnabled?.addEventListener('change', () => {
-  soundEngine.unlock();
-  soundEngine.setBgmEnabled(chkBgmEnabled.checked);
-});
-rngMasterVol?.addEventListener('input', () => {
-  soundEngine.unlock();
-  soundEngine.setMasterVolume(Number(rngMasterVol.value) / 100);
-});
-rngBgmVol?.addEventListener('input', () => {
-  soundEngine.unlock();
-  soundEngine.setBgmVolume(Number(rngBgmVol.value) / 100);
-});
-rngSfxVol?.addEventListener('input', () => {
-  soundEngine.unlock();
-  soundEngine.setSfxVolume(Number(rngSfxVol.value) / 100);
-});
-btnAudioMute?.addEventListener('click', () => {
-  soundEngine.toggleMute();
-  if (gameModeActive) syncGameState();
-  if (wargameModeActive) syncWargameState();
-});
-btnAudioTest?.addEventListener('click', () => {
-  soundEngine.unlock();
-  if (soundEngine.isMuted()) soundEngine.setMuted(false);
-  soundEngine.playCapture();
-});
-
-syncAudioPopoverUI();
 
 // 初始化顯示
 setMonth(0);

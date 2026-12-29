@@ -11,6 +11,7 @@ import {
   resolveDirectorAiEvent,
   planDirectorAiTurn
 } from '../src/gameAI.js';
+import { createDirectorSpectatorController } from '../src/modeController.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -137,36 +138,95 @@ test('72 張分支事件卡完整度驗證與多局 24 季 AI 模擬觸發', () 
   assert.ok(triggeredIds.size >= 8, `2 局模擬至少應觸發 8 張以上事件，實得 ${triggeredIds.size}`);
 });
 
-test('防止 f346534 回歸：事件待處理期間 executeTurn 必被阻擋且觀戰暫停會重置事件鎖', () => {
+test('防止 f346534 回歸：事件待處理期間 executeTurn 必被阻擋且觀戰控制器暫停會重置事件鎖', () => {
   const engine = new GameEngine({ difficulty: 'standard', rng: makeRng(555), storage: createMemoryStorage() });
   assert.ok(engine.getCurrentEvent(), '開局應有待裁示事件');
 
+  // 1. 引擎層：有待裁示事件時 executeTurn 必被阻擋
   const blocked = engine.executeTurn();
   assert.equal(blocked.ok, false);
   assert.equal(engine.state.turn, 1);
 
-  const docId = pickDirectorAiDoctrine(engine, 'technocrat');
-  engine.selectDoctrine(docId);
-  const res = resolveDirectorAiEvent(engine, docId);
-  assert.equal(res.ok, true);
+  // 2. 觀戰控制器實測（假計時器）：模擬議會表決與一般公文開啟時暫停→恢復循環
+  let nextTimerId = 1;
+  const fakeTimers = new Map();
+  let executeTurnCalls = 0;
+  const origExecute = engine.executeTurn.bind(engine);
+  engine.executeTurn = () => {
+    executeTurnCalls++;
+    return origExecute();
+  };
+
+  const flushNextTimer = () => {
+    const first = fakeTimers.entries().next();
+    if (first.done) return false;
+    const [id, fn] = first.value;
+    fakeTimers.delete(id);
+    fn();
+    return true;
+  };
+
+  const spec = createDirectorSpectatorController({
+    gameEngine: engine,
+    isGameModeActive: () => true,
+    pickDoctrine: pickDirectorAiDoctrine,
+    resolveEvent: resolveDirectorAiEvent,
+    planTurn: planDirectorAiTurn,
+    persistProgress: () => {},
+    syncGameState: () => {},
+    stopPlayback: () => {},
+    loadSaveRaw: () => null,
+    showToast: () => {},
+    onAfterTurnExecute: (_res, _spd, onDone) => onDone?.(),
+    setTimer: (fn) => {
+      const id = nextTimerId++;
+      fakeTimers.set(id, fn);
+      return id;
+    },
+    clearTimer: (id) => {
+      fakeTimers.delete(id);
+    }
+  });
+
+  spec.start({ newRun: true });
+  // 讓控制器先跑出定調流派與公告 Y1 Q1 議會表決
+  flushNextTimer(); // 啟動 runStep → 定調流派
+  flushNextTimer(); // 再次 runStep → 進入 ev_y1q1_war_decree 公告，設定 announcedEventId
+  assert.ok(engine.getCurrentEvent()?.isParliamentVote);
+  assert.equal(spec.announcedEventId, engine.getCurrentEvent().id);
+  assert.ok(spec.pendingTimerCount > 0);
+
+  // 暫停：計時器與 announcedEventId 必須全數清空
+  spec.togglePause({ withSound: false });
+  assert.equal(spec.paused, true);
+  assert.equal(spec.pendingTimerCount, 0);
+  assert.equal(spec.announcedEventId, null);
+  assert.equal(executeTurnCalls, 0);
+
+  // 恢復：不應在事件未決策前穿透呼叫 executeTurn，並能順利裁示議會表決
+  spec.togglePause({ withSound: false });
+  assert.equal(spec.paused, false);
+  flushNextTimer(); // runStep 重新公告該議會表決
+  assert.equal(executeTurnCalls, 0);
+  flushNextTimer(); // 真正決策該議會表決
+  assert.equal(executeTurnCalls, 0);
+  assert.ok(engine.state.parliament.lastVoteResult, '恢復後應完成議會表決而非穿透');
+
+  // 推進關閉議會公報並測試第二輪暫停／恢復（若仍有一般事件則確認同樣不穿透）
+  let safety = 0;
+  while (engine.getCurrentEvent() && safety < 20) {
+    safety++;
+    flushNextTimer();
+  }
   if (engine.state.parliament?.lastVoteResult) {
     engine.dismissVoteResult();
   }
-  while (engine.getCurrentEvent()) {
-    resolveDirectorAiEvent(engine, docId);
-    if (engine.state.parliament?.lastVoteResult) engine.dismissVoteResult();
-  }
-
-  const okExec = engine.executeTurn();
-  assert.equal(okExec.ok, true);
+  const finalOk = engine.executeTurn();
+  assert.equal(finalOk.ok, true);
   assert.equal(engine.state.turn, 2);
 
-  // 驗證觀戰計時器重置函式確實清除 announcedEventId 且事件分支不穿透至 executeTurn
-  const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'main.js'), 'utf8');
-  const specFile = path.join(rootDir, 'src', 'modeController.js');
-  const srcToCheck = fs.existsSync(specFile)
-    ? fs.readFileSync(specFile, 'utf8')
-    : mainSrc;
-  assert.match(srcToCheck, /announcedEventId\s*=\s*null|directorSpecAnnouncedEventId\s*=\s*null/);
-  assert.match(srcToCheck, /if\s*\(\s*ev\s*\)\s*\{[\s\S]{0,1200}return;/);
+  // 額外確認原始碼防護特徵仍存在
+  const specSrc = fs.readFileSync(path.join(rootDir, 'src', 'modeController.js'), 'utf8');
+  assert.match(specSrc, /announcedEventId\s*=\s*null/);
+  assert.match(specSrc, /if\s*\(\s*ev\s*\)\s*\{[\s\S]{0,1200}return;/);
 });

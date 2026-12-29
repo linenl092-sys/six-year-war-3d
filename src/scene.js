@@ -107,318 +107,98 @@ import { createWaterShaderLayer } from './waterShader.js';
 import { createBiomeTextures } from './biomeTexture.js';
 import { createRiversLayer, getAllRiverSamplePoints, getBuiltRiverPaths } from './rivers.js';
 import { buildDirectorUnitVisual, buildWargameUnitVisual } from './unitModels.js';
-
-// 預快取顏色常量，避免在 setMonth / animateScene 迴圈中重複分配
-const BASE_SLATE = new Color('#131b2c');
-const OCCUPIED_CRIMSON = new Color('#6b1a22');
-const OCCUPIED_EDGE = new Color('#ef4444');
-const CONTESTED_MIX = new Color('#8c2f25');
-const CONTESTED_EDGE_ORANGE = new Color('#f97316');
-const RAIDED_AMBER = new Color('#a1421b');
-const RAIDED_EDGE_AMBER = new Color('#f59e0b');
-const CEDED_BROWN = new Color('#7c2d12');
-const CEDED_EDGE = new Color('#f59e0b');
-const SIDE_METAL = new Color('#1e2a3f');
-const CORE_COLOR = new Color('#7c1d24');
-const CORE_EDGE = new Color('#f87171');
-const WHITE = new Color('#ffffff');
-const CAP_DEFAULT_COLOR = new Color('#cbd5e1');
-const FALLBACK_CITY_COLOR = new Color('#cbd5e1');
-const EDGE_NEUTRAL_MIX = new Color('#94a3b8');
-
-const NATION_COLOR_CACHE = new Map();
-for (const [id, geo] of Object.entries(COUNTRIES_GEO)) {
-  NATION_COLOR_CACHE.set(id, new Color(geo.color));
-}
-
-// v2.0 多模式濾鏡預快取色票（零熱迴圈 Color 分配）
-const FACTION_COLOR_CACHE = new Map();
-for (const [fid, meta] of Object.entries(FACTION_META)) {
-  FACTION_COLOR_CACHE.set(fid, {
-    top: mixHexColor(BASE_SLATE, meta.color, 0.56),
-    edge: new Color(meta.edge)
-  });
-}
-
-const ETHNIC_COLOR_CACHE = new Map();
-for (const [eid, meta] of Object.entries(ETHNIC_GROUPS)) {
-  ETHNIC_COLOR_CACHE.set(eid, {
-    top: mixHexColor(BASE_SLATE, meta.color, 0.62),
-    edge: new Color(meta.edge)
-  });
-}
-
-// 傷亡熱力漸層節點色：冷藍灰 (0%) -> 琥珀橘 (15%) -> 血紅 (35%) -> 焦暗紅 (55%+)
-const HEAT_C0 = new Color('#334155');
-const HEAT_C1 = new Color('#d97706');
-const HEAT_C2 = new Color('#dc2626');
-const HEAT_C3 = new Color('#5c1015');
-const HEAT_E0 = new Color('#64748b');
-const HEAT_E1 = new Color('#f59e0b');
-const HEAT_E2 = new Color('#ef4444');
-const HEAT_E3 = new Color('#fca5a5');
-
-function applyCasualtyHeatColor(pct, outTop, outEdge) {
-  const clamped = Math.max(0, Math.min(55, pct));
-  if (clamped <= 15) {
-    const f = clamped / 15;
-    outTop.lerpColors(HEAT_C0, HEAT_C1, f);
-    outEdge.lerpColors(HEAT_E0, HEAT_E1, f);
-  } else if (clamped <= 35) {
-    const f = (clamped - 15) / 20;
-    outTop.lerpColors(HEAT_C1, HEAT_C2, f);
-    outEdge.lerpColors(HEAT_E1, HEAT_E2, f);
-  } else {
-    const f = (clamped - 35) / 20;
-    outTop.lerpColors(HEAT_C2, HEAT_C3, f);
-    outEdge.lerpColors(HEAT_E2, HEAT_E3, f);
-  }
-}
-
-const RESOURCE_COLOR_CACHE = new Map();
-for (const [rid, meta] of Object.entries(RESOURCE_TYPE_META)) {
-  RESOURCE_COLOR_CACHE.set(rid, new Color(meta.color));
-}
-const RESOURCE_ALERT_RED = new Color('#ef4444');
-const DEMON_RING_COLOR = 0xc084fc;
-const DEMON_ANCHOR_COLOR = new Color('#a855f7');
-const DEMON_BASE_COLOR = new Color('#2e1065');
-const PHASE_COLOR_CACHE = new Map([
-  ['blue', new Color(PHASE_META.blue.hex)],
-  ['green', new Color(PHASE_META.green.hex)],
-  ['yellow', new Color(PHASE_META.yellow.hex)]
-]);
-
-// v2.1 戰略鐵路與參謀部測距儀預快取色票（零熱迴圈 Color 分配）
-const RAIL_BED_NORMAL = new Color('#0f172a');
-const RAIL_BED_DISRUPT = new Color('#450a0a');
-const RAIL_DASH_REPUBLIC = new Color('#fde68a');
-const RAIL_DASH_IMPERIAL = new Color('#e2e8f0');
-const RAIL_DASH_PLATEAU = new Color('#5eead4');
-const RAIL_DASH_DISRUPT = new Color('#ef4444');
-const MEASURE_LINE_HEX = 0x38bdf8;
-const MEASURE_SNAP_HEX = 0xfacc15;
-const MEASURE_FREE_COLOR = new Color('#38bdf8');
-const MEASURE_SNAP_COLOR = new Color('#facc15');
-const MAX_MEASURE_POINTS = 64;
-
-// v3.5 總署長模式戰術圓環與軍團預快取色票
-const GAME_COLOR_REACHABLE = new Color('#38bdf8');
-const GAME_COLOR_PLANNED = new Color('#facc15');
-const GAME_COLOR_CONTROLLED = new Color('#dc2626');
-const GAME_COLOR_ALERT = new Color('#f97316');
-const GAME_COLOR_SHAKEN = new Color('#fb4d1e');
-const GAME_COLOR_LOCKED = new Color('#475569');
-const GAME_COLOR_ENEMY_ACTIVE = new Color('#f43f5e');
-const GAME_COLOR_ENEMY_COUNTERED = new Color('#64748b');
-const GAME_COLOR_GOLD = new Color('#fde047');
-const GAME_COLOR_AIRBORNE_RANGE = 0x38bdf8;
-const GAME_AIRBORNE_RANGE_WORLD = (600 / (2100 / 280.5244)) * MAP_SCALE; // 600 km
-const GAME_FLASH_DURATION = 2.6;
-
-// v4.5 《東大陸輕戰棋》預快取色票（零熱迴圈 Color 分配）
-const WG_COL_REPUBLIC = new Color('#ef4444');
-const WG_COL_REPUBLIC_TOP = new Color('#6e1920');
-const WG_COL_REPUBLIC_TRIM = new Color('#fde047');
-const WG_COL_REPUBLIC_BORDER = new Color('#ff4d4f');
-const WG_COL_COALITION = new Color('#6366f1');
-const WG_COL_COALITION_TOP = new Color('#1e2450');
-const WG_COL_COALITION_TRIM = new Color('#38bdf8');
-const WG_COL_COALITION_BORDER = new Color('#818cf8');
-const WG_COL_NEUTRAL = new Color('#64748b');
-const WG_COL_MOVE = new Color('#38bdf8');
-const WG_COL_ATTACK = new Color('#f97316');
-const WG_COL_SABOTAGE = new Color('#facc15');
-const WG_COL_BOMBARD = new Color('#06b6d4');
-const WG_COL_RECRUIT = new Color('#22c55e');
-const WG_COL_POWER = new Color('#e879f9');
-const WG_COL_SUPPLY_REP = new Color('#ff7a33');
-const WG_COL_SUPPLY_COA = new Color('#38bdf8');
-const WG_COL_UNSUPPLIED = new Color('#fb923c');
-const WG_COL_SELECTED = new Color('#fde047');
-const WG_COL_COMMANDER = new Color('#facc15');
-const WG_COL_ENGINEER = new Color('#22d3ee');
-const WG_COL_FOG = new Color('#334155');
-
-const DEFAULT_CAMERA_POS = new Vector3(6, 64, 60);
-const DEFAULT_TARGET = new Vector3(6, 0, 2);
-// 確保位於目標南側且極角 atan2(2.5, 96) ≈ 0.026 > minPolarAngle (0.02)，維持正北朝上
-const TOPDOWN_CAMERA_POS = new Vector3(4, 96, 3.5);
-const TOPDOWN_TARGET = new Vector3(4, 0, 1);
-
-function mixHexColor(baseColor, hexStr, factor) {
-  const c = new Color(hexStr);
-  return baseColor.clone().lerp(c, factor);
-}
-
-/**
- * 將已旋轉貼齊 X-Z 平面的 ExtrudeGeometry 正規化至 y ∈ [0, 1]
- */
-function normalizeGeometryHeight(geometry) {
-  geometry.rotateX(-Math.PI / 2);
-  geometry.computeBoundingBox();
-  const bb = geometry.boundingBox;
-  const h = Math.max(bb.max.y - bb.min.y, 1e-5);
-  geometry.translate(0, -bb.min.y, 0);
-  geometry.scale(1, 1 / h, 1);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  return geometry;
-}
-
-// 需要以離屏 Canvas 動態局部佔領遮罩染色的板塊清單（戰線外維持原國本色）
-const PARTIAL_OVERLAY_KEYS = new Set([
-  'empire:2',
-  'rilef:0',
-  'hilotina:0',
-  'vitifania:0',
-  'russ:0',
-  'shangwangtuo:0',
-  'huajia:0',
-  'hupeng:0'
-]);
-
-/**
- * 將 SVG 多邊形點陣列繪入 2D Canvas Path
- */
-function traceSvgPolygon(ctx, pts) {
-  if (!pts || pts.length < 3) return;
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) {
-    ctx.lineTo(pts[i].x, pts[i].y);
-  }
-  ctx.closePath();
-}
-
-/**
- * 建立預配置頂點與可動態裁切索引的扁平光帶（Ribbon）幾何
- */
-function createRibbonGeometry(sampleCount) {
-  const positions = new Float32Array(sampleCount * 2 * 3);
-  const indices = new Uint16Array((sampleCount - 1) * 6);
-  const geo = new BufferGeometry();
-  geo.setAttribute('position', new BufferAttribute(positions, 3));
-  geo.setIndex(new BufferAttribute(indices, 1));
-  return geo;
-}
-
-/**
- * 原地更新扁平光帶頂點並依陸地旗標強制裁切（落海段退化為零面積三角形）
- */
-function updateClippedRibbon(geo, pts, onLandFlags, sampleCount, halfWidth, yHeight, ySampler = null) {
-  const posArr = geo.attributes.position.array;
-  const idxArr = geo.index.array;
-  const count = Math.min(pts.length, sampleCount);
-
-  for (let i = 0; i < count; i++) {
-    const pCurr = svgToWorld(pts[i].x, pts[i].y);
-    const pPrev = i > 0 ? svgToWorld(pts[i - 1].x, pts[i - 1].y) : pCurr;
-    const pNext = i < count - 1 ? svgToWorld(pts[i + 1].x, pts[i + 1].y) : pCurr;
-
-    let tx = pNext.x - pPrev.x;
-    let tz = pNext.z - pPrev.z;
-    const len = Math.hypot(tx, tz) || 1;
-    tx /= len;
-    tz /= len;
-
-    const nx = -tz;
-    const nz = tx;
-    const py = ySampler ? ySampler(pts[i]) : yHeight;
-
-    const baseIdx = i * 6;
-    posArr[baseIdx] = pCurr.x + nx * halfWidth;
-    posArr[baseIdx + 1] = py;
-    posArr[baseIdx + 2] = pCurr.z + nz * halfWidth;
-
-    posArr[baseIdx + 3] = pCurr.x - nx * halfWidth;
-    posArr[baseIdx + 4] = py;
-    posArr[baseIdx + 5] = pCurr.z - nz * halfWidth;
-  }
-
-  for (let i = 0; i < sampleCount - 1; i++) {
-    const o = i * 6;
-    if (i < count - 1 && onLandFlags[i] && onLandFlags[i + 1]) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      idxArr[o] = a;
-      idxArr[o + 1] = c;
-      idxArr[o + 2] = b;
-      idxArr[o + 3] = b;
-      idxArr[o + 4] = c;
-      idxArr[o + 5] = d;
-    } else {
-      idxArr[o] = 0;
-      idxArr[o + 1] = 0;
-      idxArr[o + 2] = 0;
-      idxArr[o + 3] = 0;
-      idxArr[o + 4] = 0;
-      idxArr[o + 5] = 0;
-    }
-  }
-
-  geo.attributes.position.needsUpdate = true;
-  geo.index.needsUpdate = true;
-}
-
-/**
- * 建立戰役垂直漸層發光光柱 ShaderMaterial
- */
-function createBeamMaterial(colorHex) {
-  return new ShaderMaterial({
-    uniforms: {
-      uColor: { value: new Color(colorHex) },
-      uOpacity: { value: 0.0 },
-      uTime: { value: 0.0 }
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uTime;
-      varying vec2 vUv;
-      void main() {
-        float fade = pow(1.0 - vUv.y, 1.65);
-        float bottomBoost = smoothstep(0.0, 0.12, vUv.y);
-        float scan = 0.82 + 0.18 * sin(vUv.y * 18.0 - uTime * 3.8);
-        float alpha = uOpacity * fade * (0.45 + 0.55 * bottomBoost) * scan;
-        gl_FragColor = vec4(uColor * (1.25 + 0.4 * (1.0 - vUv.y)), alpha);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    side: DoubleSide
-  });
-}
-
-/**
- * 建立二次貝茲懸浮弧線（起訖點為 SVG 座標 {x, y}）
- */
-function createArcCurve(fromSvg, toSvg, bend, baseY, arcHeight) {
-  const a = svgToWorld(fromSvg.x, fromSvg.y);
-  const b = svgToWorld(toSvg.x, toSvg.y);
-  const mx = (a.x + b.x) * 0.5;
-  const mz = (a.z + b.z) * 0.5;
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const len = Math.max(Math.hypot(dx, dz), 0.001);
-  const nx = -dz / len;
-  const nz = dx / len;
-  const offset = (bend || 0) * MAP_SCALE;
-
-  const p0 = new Vector3(a.x, baseY, a.z);
-  const p1 = new Vector3(mx + nx * offset, baseY + arcHeight, mz + nz * offset);
-  const p2 = new Vector3(b.x, baseY, b.z);
-  return new QuadraticBezierCurve3(p0, p1, p2);
-}
+import {
+  BASE_SLATE,
+  OCCUPIED_CRIMSON,
+  OCCUPIED_EDGE,
+  CONTESTED_MIX,
+  CONTESTED_EDGE_ORANGE,
+  RAIDED_AMBER,
+  RAIDED_EDGE_AMBER,
+  CEDED_BROWN,
+  CEDED_EDGE,
+  SIDE_METAL,
+  CORE_COLOR,
+  CORE_EDGE,
+  WHITE,
+  CAP_DEFAULT_COLOR,
+  FALLBACK_CITY_COLOR,
+  EDGE_NEUTRAL_MIX,
+  NATION_COLOR_CACHE,
+  FACTION_COLOR_CACHE,
+  ETHNIC_COLOR_CACHE,
+  RESOURCE_COLOR_CACHE,
+  RESOURCE_ALERT_RED,
+  DEMON_RING_COLOR,
+  DEMON_ANCHOR_COLOR,
+  DEMON_BASE_COLOR,
+  PHASE_COLOR_CACHE,
+  RAIL_BED_NORMAL,
+  RAIL_BED_DISRUPT,
+  RAIL_DASH_REPUBLIC,
+  RAIL_DASH_IMPERIAL,
+  RAIL_DASH_PLATEAU,
+  RAIL_DASH_DISRUPT,
+  MEASURE_LINE_HEX,
+  MEASURE_SNAP_HEX,
+  MEASURE_FREE_COLOR,
+  MEASURE_SNAP_COLOR,
+  MAX_MEASURE_POINTS,
+  GAME_COLOR_REACHABLE,
+  GAME_COLOR_PLANNED,
+  GAME_COLOR_CONTROLLED,
+  GAME_COLOR_ALERT,
+  GAME_COLOR_SHAKEN,
+  GAME_COLOR_LOCKED,
+  GAME_COLOR_ENEMY_ACTIVE,
+  GAME_COLOR_ENEMY_COUNTERED,
+  GAME_COLOR_GOLD,
+  GAME_COLOR_AIRBORNE_RANGE,
+  GAME_AIRBORNE_RANGE_WORLD,
+  GAME_FLASH_DURATION,
+  WG_COL_REPUBLIC,
+  WG_COL_REPUBLIC_TOP,
+  WG_COL_REPUBLIC_TRIM,
+  WG_COL_REPUBLIC_BORDER,
+  WG_COL_COALITION,
+  WG_COL_COALITION_TOP,
+  WG_COL_COALITION_TRIM,
+  WG_COL_COALITION_BORDER,
+  WG_COL_NEUTRAL,
+  WG_COL_MOVE,
+  WG_COL_ATTACK,
+  WG_COL_SABOTAGE,
+  WG_COL_BOMBARD,
+  WG_COL_RECRUIT,
+  WG_COL_POWER,
+  WG_COL_SUPPLY_REP,
+  WG_COL_SUPPLY_COA,
+  WG_COL_UNSUPPLIED,
+  WG_COL_SELECTED,
+  WG_COL_COMMANDER,
+  WG_COL_ENGINEER,
+  WG_COL_FOG,
+  DEFAULT_CAMERA_POS,
+  DEFAULT_TARGET,
+  TOPDOWN_CAMERA_POS,
+  TOPDOWN_TARGET,
+  PARTIAL_OVERLAY_KEYS,
+  mixHexColor,
+  applyCasualtyHeatColor,
+  normalizeGeometryHeight,
+  traceSvgPolygon,
+  createRibbonGeometry,
+  updateClippedRibbon,
+  createBeamMaterial,
+  createArcCurve
+} from './sceneMaterials.js';
+import {
+  buildFrontlines,
+  buildMinorBattleMarkers,
+  buildCityMarkers,
+  buildBattleMarkers
+} from './sceneMarkers.js';
+import { SceneCameraController } from './sceneCamera.js';
 
 export class WarSandtableScene {
   constructor(container, callbacks = {}) {
@@ -499,16 +279,17 @@ export class WarSandtableScene {
     this.wgUnitAnims = new Map();
     this.wgFlashItems = [];
     this.wgSalvoItems = [];
-    this.wgShake = null;
-    this._shakeOffset = new Vector3();
+    this.cameraController = new SceneCameraController(() => ({
+      container: this.container,
+      camera: this.camera,
+      controls: this.controls
+    }));
     this.wgHoverArcItem = null;
     this.wgSelectRing = null;
     this.wgAirRangeRing = null;
     this._wgSharedGeos = null;
     this._wgEdgeKey = '';
 
-    this.cameraAnim = null;
-    this.tourDrift = null;
     this.waterLayer = null;
     this.biomeTextures = null;
     this.riversLayer = null;
@@ -1038,88 +819,9 @@ export class WarSandtableScene {
   }
 
   initFrontlines() {
-    // 雙層貼地扁平光帶（核心高對比光帶＋外暈光帶），強化斜視角辨識度且零每幀重建
-    const makeRibbon = (id, sampleCount = 48) => {
-      const coreGeo = createRibbonGeometry(sampleCount);
-      const coreMat = new MeshBasicMaterial({
-        color: PHASE_META.blue.hex,
-        transparent: true,
-        opacity: 0,
-        side: DoubleSide,
-        depthWrite: false
-      });
-      const coreMesh = new Mesh(coreGeo, coreMat);
-      coreMesh.renderOrder = 6;
-      this.frontlineGroup.add(coreMesh);
-
-      const glowGeo = createRibbonGeometry(sampleCount);
-      const glowMat = new MeshBasicMaterial({
-        color: PHASE_META.blue.hex,
-        transparent: true,
-        opacity: 0,
-        side: DoubleSide,
-        depthWrite: false,
-        blending: AdditiveBlending
-      });
-      const glowMesh = new Mesh(glowGeo, glowMat);
-      glowMesh.renderOrder = 5;
-      this.frontlineGroup.add(glowMesh);
-
-      return { id, coreMesh, coreGeo, coreMat, glowMesh, glowGeo, glowMat, sampleCount };
-    };
-
-    this.frontlineItems = [
-      makeRibbon('east', FRONTLINE_SAMPLE_COUNT),
-      makeRibbon('west', FRONTLINE_SAMPLE_COUNT)
-    ];
-
-    // 特殊事件區域脈動環（貼近板塊頂面 y = 1.47）
-    const makeRing = (id, svgCoords, radiusSvg, colorHex, checkFn) => {
-      const w = svgToWorld(svgCoords.x, svgCoords.y);
-      const r = radiusSvg * MAP_SCALE;
-      const geo = new RingGeometry(r * 0.78, r, 40);
-      geo.rotateX(-Math.PI / 2);
-      const mat = new MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        side: DoubleSide,
-        blending: AdditiveBlending
-      });
-      const mesh = new Mesh(geo, mat);
-      mesh.position.set(w.x, 1.47, w.z);
-      mesh.renderOrder = 5;
-      this.frontlineGroup.add(mesh);
-      return { id, mesh, mat, baseRadius: r, checkFn, active: false };
-    };
-
-    this.specialRings = [
-      makeRing(
-        'sofiavia-siege',
-        OCCUPATION_RULES.sofiaviaSiege.coords,
-        24,
-        0xf97316,
-        (t) =>
-          (t >= 26 && t <= 31.5) || (t >= 39 && t < 49)
-      ),
-      makeRing(
-        'sewan-salient',
-        OCCUPATION_RULES.sewanSalient.center,
-        OCCUPATION_RULES.sewanSalient.maxRadius,
-        0xeab308,
-        (t) => t >= 52 && t <= 58
-      ),
-      ...OCCUPATION_RULES.raidPockets.map((rp) =>
-        makeRing(
-          `raid-${rp.id}`,
-          rp.coords,
-          rp.maxRadius,
-          0xf59e0b,
-          (t) => t >= rp.startMonth && t < rp.endMonth
-        )
-      )
-    ];
+    const built = buildFrontlines(this.frontlineGroup);
+    this.frontlineItems = built.frontlineItems;
+    this.specialRings = built.specialRings;
   }
 
   initRailways() {
@@ -1841,279 +1543,15 @@ export class WarSandtableScene {
   }
 
   initMinorBattles() {
-    const sparkGeo = new OctahedronGeometry(0.26, 0);
-    const ringGeo = new RingGeometry(0.36, 0.50, 20);
-    ringGeo.rotateX(-Math.PI / 2);
-    const crossHGeo = new PlaneGeometry(1.12, 0.09);
-    crossHGeo.rotateX(-Math.PI / 2);
-    const crossVGeo = new PlaneGeometry(0.09, 1.12);
-    crossVGeo.rotateX(-Math.PI / 2);
-
-    const activeHitGeo = new CylinderGeometry(0.85, 0.85, 0.9, 10);
-    activeHitGeo.translate(0, 0.45, 0);
-    const recentHitGeo = new CylinderGeometry(0.65, 0.65, 0.32, 10);
-    recentHitGeo.translate(0, 0.16, 0);
-    const hitMat = new MeshBasicMaterial({ visible: false });
-
-    for (const mb of PARSED_MINOR_BATTLES) {
-      const w = svgToWorld(mb.coords.x, mb.coords.y);
-      const phaseColor = PHASE_COLOR_CACHE.get(mb.phase) || PHASE_COLOR_CACHE.get('blue');
-      const group = new Group();
-      group.position.set(w.x, mb.isNaval ? 0.14 : 1.02, w.z);
-      group.visible = false;
-
-      const sparkMat = new MeshBasicMaterial({
-        color: phaseColor.clone(),
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false
-      });
-      const spark = new Mesh(sparkGeo, sparkMat);
-      spark.position.y = 0.34;
-      spark.scale.set(1.0, 1.45, 1.0);
-      spark.renderOrder = 7;
-      group.add(spark);
-
-      const crossGroup = new Group();
-      const crossMat = new MeshBasicMaterial({
-        color: phaseColor.clone(),
-        transparent: true,
-        opacity: 0.72,
-        side: DoubleSide,
-        depthWrite: false,
-        blending: AdditiveBlending
-      });
-      const ring = new Mesh(ringGeo, crossMat);
-      ring.position.y = 0.06;
-      crossGroup.add(ring);
-      const barH = new Mesh(crossHGeo, crossMat);
-      barH.position.y = 0.065;
-      crossGroup.add(barH);
-      const barV = new Mesh(crossVGeo, crossMat);
-      barV.position.y = 0.065;
-      crossGroup.add(barV);
-      group.add(crossGroup);
-
-      const activeHitMesh = new Mesh(activeHitGeo, hitMat);
-      const recentHitMesh = new Mesh(recentHitGeo, hitMat);
-      group.add(activeHitMesh);
-      group.add(recentHitMesh);
-
-      const marker = {
-        kind: 'minorBattle',
-        minorBattle: mb,
-        plateKey: mb.plateKey,
-        isNaval: mb.isNaval,
-        group,
-        spark,
-        sparkMat,
-        crossGroup,
-        crossMat,
-        activeHitMesh,
-        recentHitMesh,
-        state: 'hidden' // 'hidden' | 'active' | 'recent'
-      };
-      activeHitMesh.userData = { hitType: 'minorBattle', ref: marker };
-      recentHitMesh.userData = { hitType: 'minorBattle', ref: marker };
-
-      this.minorBattlesGroup.add(group);
-      this.minorBattleMarkers.push(marker);
-    }
+    this.minorBattleMarkers = buildMinorBattleMarkers(this.minorBattlesGroup);
   }
 
   initCities() {
-    const capitalBaseGeo = new CylinderGeometry(0.62, 0.78, 0.24, 8);
-    const capitalGemGeo = new OctahedronGeometry(0.46, 0);
-    const capitalRingGeo = new RingGeometry(0.76, 1.0, 24);
-    capitalRingGeo.rotateX(-Math.PI / 2);
-
-    const majorPinGeo = new CylinderGeometry(0.32, 0.42, 0.46, 10);
-    const majorCapGeo = new SphereGeometry(0.28, 12, 10);
-    const hitGeo = new CylinderGeometry(1.15, 1.15, 1.6, 10);
-    const hitMat = new MeshBasicMaterial({ visible: false });
-
-    const baseMetalMat = new MeshStandardMaterial({
-      color: 0x26344a,
-      roughness: 0.32,
-      metalness: 0.8
-    });
-
-    for (const city of CITIES_DATA) {
-      const w = svgToWorld(city.coords.x, city.coords.y);
-      const isCapital = city.type === 'capital';
-      const group = new Group();
-      group.position.set(w.x, 1.0, w.z);
-
-      const ownerColor = NATION_COLOR_CACHE.get(city.baseOwner) || FALLBACK_CITY_COLOR;
-      const coreMat = new MeshStandardMaterial({
-        color: ownerColor.clone(),
-        emissive: ownerColor.clone(),
-        emissiveIntensity: isCapital ? 0.55 : 0.35,
-        roughness: 0.28,
-        metalness: 0.3
-      });
-
-      let ringMat = null;
-      let gem = null;
-      let ring = null;
-
-      if (isCapital) {
-        const pedestal = new Mesh(capitalBaseGeo, baseMetalMat);
-        pedestal.position.y = 0.12;
-        pedestal.castShadow = true;
-        group.add(pedestal);
-
-        gem = new Mesh(capitalGemGeo, coreMat);
-        gem.position.y = 0.92;
-        gem.scale.set(0.88, 1.35, 0.88);
-        group.add(gem);
-
-        ringMat = new MeshBasicMaterial({
-          color: ownerColor.clone(),
-          transparent: true,
-          opacity: 0.58,
-          side: DoubleSide,
-          depthWrite: false
-        });
-        ring = new Mesh(capitalRingGeo, ringMat);
-        ring.position.y = 0.06;
-        group.add(ring);
-      } else {
-        const pin = new Mesh(majorPinGeo, baseMetalMat);
-        pin.position.y = 0.23;
-        group.add(pin);
-
-        gem = new Mesh(majorCapGeo, coreMat);
-        gem.position.y = 0.58;
-        group.add(gem);
-      }
-
-      const hitMesh = new Mesh(hitGeo, hitMat);
-      hitMesh.position.y = 0.8;
-
-      const marker = {
-        kind: 'city',
-        city,
-        group,
-        gem,
-        ring,
-        ringMat,
-        coreMat,
-        plateKey: `${city.baseOwner}:${CITY_PLATE_INDEX[city.id] ?? 0}`,
-        owner: city.baseOwner,
-        lastEventMonth: -999,
-        hitMesh,
-        isCapital
-      };
-      hitMesh.userData = { hitType: 'city', ref: marker };
-      group.add(hitMesh);
-
-      this.citiesGroup.add(group);
-      this.cityMarkers.push(marker);
-    }
+    this.cityMarkers = buildCityMarkers(this.citiesGroup);
   }
 
   initBattles() {
-    const beamGeo = new CylinderGeometry(0.45, 1.15, 11.5, 20, 1, true);
-    beamGeo.translate(0, 5.75, 0);
-
-    const pulseGeo = new RingGeometry(1.1, 1.48, 36);
-    pulseGeo.rotateX(-Math.PI / 2);
-
-    const ruinGeo = new RingGeometry(0.65, 0.92, 24);
-    ruinGeo.rotateX(-Math.PI / 2);
-
-    const coreGeo = new OctahedronGeometry(0.55, 0);
-    // 活躍戰役使用高柱點擊盒；已結束戰役僅使用貼地扁平圓盤避免阻擋城市與國家點擊
-    const activeHitGeo = new CylinderGeometry(2.0, 2.0, 9.5, 12);
-    activeHitGeo.translate(0, 4.75, 0);
-    const pastHitGeo = new CylinderGeometry(1.05, 1.05, 0.35, 12);
-    pastHitGeo.translate(0, 0.18, 0);
-    const hitMat = new MeshBasicMaterial({ visible: false });
-
-    for (const battle of PARSED_BATTLES) {
-      const w = svgToWorld(battle.mapCoords.x, battle.mapCoords.y);
-      const phaseColor = PHASE_META[battle.phase]?.hex ?? 0xef4444;
-
-      const group = new Group();
-      group.position.set(w.x, battle.isNaval ? 0.22 : 1.05, w.z);
-
-      const beamMat = createBeamMaterial(phaseColor);
-      const beam = new Mesh(beamGeo, beamMat);
-      beam.renderOrder = 8;
-      group.add(beam);
-
-      const ring1Mat = new MeshBasicMaterial({
-        color: phaseColor,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        blending: AdditiveBlending,
-        side: DoubleSide
-      });
-      const ring1 = new Mesh(pulseGeo, ring1Mat);
-      ring1.position.y = 0.08;
-      group.add(ring1);
-
-      const ring2Mat = ring1Mat.clone();
-      const ring2 = new Mesh(pulseGeo, ring2Mat);
-      ring2.position.y = 0.1;
-      group.add(ring2);
-
-      const coreMat = new MeshBasicMaterial({
-        color: phaseColor,
-        transparent: true,
-        opacity: 0,
-        blending: AdditiveBlending,
-        depthWrite: false
-      });
-      const core = new Mesh(coreGeo, coreMat);
-      core.position.y = 1.65;
-      group.add(core);
-
-      const ruinMat = new MeshBasicMaterial({
-        color: phaseColor,
-        transparent: true,
-        opacity: 0,
-        side: DoubleSide,
-        depthWrite: false
-      });
-      const ruin = new Mesh(ruinGeo, ruinMat);
-      ruin.position.y = 0.06;
-      group.add(ruin);
-
-      const activeHitMesh = new Mesh(activeHitGeo, hitMat);
-      const pastHitMesh = new Mesh(pastHitGeo, hitMat);
-      group.add(activeHitMesh);
-      group.add(pastHitMesh);
-
-      const marker = {
-        kind: 'battle',
-        battle,
-        plateKey: battle.plateKey,
-        isNaval: Boolean(battle.isNaval),
-        group,
-        beam,
-        beamMat,
-        ring1,
-        ring1Mat,
-        ring2,
-        ring2Mat,
-        core,
-        coreMat,
-        ruin,
-        ruinMat,
-        activeHitMesh,
-        pastHitMesh,
-        phaseColor,
-        state: 'future' // 'future' | 'active' | 'past'
-      };
-      activeHitMesh.userData = { hitType: 'battle', ref: marker };
-      pastHitMesh.userData = { hitType: 'battle', ref: marker };
-
-      this.battlesGroup.add(group);
-      this.battleMarkers.push(marker);
-    }
+    this.battleMarkers = buildBattleMarkers(this.battlesGroup);
   }
 
   initArrows() {
@@ -2636,8 +2074,7 @@ export class WarSandtableScene {
     this.controls.update();
 
     this.controls.addEventListener('start', () => {
-      this.cameraAnim = null;
-      this.tourDrift = null;
+      this.cameraController.cancelMotion();
       this.isOrbitDragging = true;
       this.renderer.domElement.style.cursor = 'grabbing';
       this.callbacks.onUserCameraControl?.();
@@ -3766,80 +3203,27 @@ export class WarSandtableScene {
   }
 
   getResponsiveDefaultPose(w, h) {
-    const vw = w || this.container.clientWidth || window.innerWidth;
-    const vh = h || this.container.clientHeight || window.innerHeight;
-    const aspect = vw / Math.max(vh, 1);
-    if (aspect >= 1.15) {
-      return {
-        fov: 40,
-        pos: DEFAULT_CAMERA_POS.clone(),
-        target: DEFAULT_TARGET.clone()
-      };
-    }
-    const t = Math.max(0, Math.min(1, (1.15 - aspect) / 0.65));
-    const fov = 40 + t * 14;
-    const distScale = Math.min(1.52, Math.max(1.0, 1.15 / Math.max(aspect, 0.52)));
-    const target = DEFAULT_TARGET.clone();
-    const offset = DEFAULT_CAMERA_POS.clone().sub(target).multiplyScalar(distScale);
-    return {
-      fov,
-      pos: target.clone().add(offset),
-      target
-    };
+    return this.cameraController.getResponsiveDefaultPose(w, h);
   }
 
   getResponsiveTopDownPose(w, h) {
-    const vw = w || this.container.clientWidth || window.innerWidth;
-    const vh = h || this.container.clientHeight || window.innerHeight;
-    const aspect = vw / Math.max(vh, 1);
-    if (aspect >= 1.15) {
-      return {
-        pos: TOPDOWN_CAMERA_POS.clone(),
-        target: TOPDOWN_TARGET.clone()
-      };
-    }
-    const distScale = Math.min(1.65, Math.max(1.0, 1.15 / Math.max(aspect, 0.5)));
-    const target = TOPDOWN_TARGET.clone();
-    const offset = TOPDOWN_CAMERA_POS.clone().sub(target).multiplyScalar(distScale);
-    return {
-      pos: target.clone().add(offset),
-      target
-    };
+    return this.cameraController.getResponsiveTopDownPose(w, h);
   }
 
   resetView() {
-    const pose = this.getResponsiveDefaultPose();
-    this.animateCameraTo(pose.pos, pose.target, 620);
+    this.cameraController.resetView();
   }
 
   topDownView() {
-    const pose = this.getResponsiveTopDownPose();
-    this.animateCameraTo(pose.pos, pose.target, 620);
+    this.cameraController.topDownView();
   }
 
   focusOnSvgCoords(coords, durationMs = 480) {
-    if (!coords) return;
-    const w = svgToWorld(coords.x, coords.y);
-    const offset = this.camera.position.clone().sub(this.controls.target);
-    const destTarget = new Vector3(
-      Math.max(-46, Math.min(46, w.x)),
-      0,
-      Math.max(-28, Math.min(28, w.z))
-    );
-    const destPos = destTarget.clone().add(offset);
-    this.animateCameraTo(destPos, destTarget, durationMs);
+    this.cameraController.focusOnSvgCoords(coords, durationMs);
   }
 
   projectSvgToScreen(coords, yOffset = 2.6) {
-    if (!coords) return { x: window.innerWidth * 0.5, y: window.innerHeight * 0.45 };
-    const w = svgToWorld(coords.x, coords.y);
-    const v = this._projVec.set(w.x, yOffset, w.z);
-    v.project(this.camera);
-    const rect = this.container.getBoundingClientRect();
-    return {
-      x: (v.x * 0.5 + 0.5) * rect.width + rect.left,
-      y: (-v.y * 0.5 + 0.5) * rect.height + rect.top
-    };
+    return this.cameraController.projectSvgToScreen(coords, yOffset);
   }
 
   _ensureGameSharedGeos() {
@@ -5278,11 +4662,7 @@ export class WarSandtableScene {
   }
 
   triggerWargameShake(durationMs = 180, intensity = 0.34) {
-    this.wgShake = {
-      startTime: performance.now(),
-      duration: Math.max(80, durationMs),
-      intensity: Math.max(0.05, Math.min(0.8, intensity))
-    };
+    this.cameraController.triggerShake(durationMs, Math.max(0.05, Math.min(0.8, intensity)));
   }
 
   /**
@@ -5431,7 +4811,7 @@ export class WarSandtableScene {
       this._clearWargameSalvos();
       this._clearWargameUnits();
       this._wgEdgeKey = '';
-      this.wgShake = null;
+      this.cameraController.clearShake();
       for (const fl of this.wgFlashItems) {
         this.wgFlashesGroup.remove(fl.root);
         fl.disposables?.forEach((d) => d.dispose?.());
@@ -5789,70 +5169,31 @@ export class WarSandtableScene {
   }
 
   animateCameraTo(destPos, destTarget, durationMs = 600, opts = {}) {
-    this.tourDrift = null;
-    this.cameraAnim = {
-      startPos: this.camera.position.clone(),
-      endPos: destPos.clone(),
-      startTarget: this.controls.target.clone(),
-      endTarget: destTarget.clone(),
-      startTime: performance.now(),
-      duration: durationMs,
-      easeInOut: Boolean(opts.easeInOut),
-      onDone: opts.onDone || null
-    };
+    this.cameraController.animateCameraTo(destPos, destTarget, durationMs, opts);
   }
 
   getCameraDistance() {
-    return this.camera.position.distanceTo(this.controls.target);
+    return this.cameraController.getCameraDistance();
   }
 
   getCameraState() {
-    return {
-      pos: this.camera.position.clone(),
-      target: this.controls.target.clone()
-    };
+    return this.cameraController.getCameraState();
   }
 
   restoreCameraState(state, durationMs = 620) {
-    if (!state?.pos || !state?.target) return;
-    this.animateCameraTo(state.pos, state.target, durationMs, { easeInOut: true });
+    this.cameraController.restoreCameraState(state, durationMs);
   }
 
   setCameraInstant(targetSvg, offsetObj) {
-    this.cameraAnim = null;
-    this.tourDrift = null;
-    const w = svgToWorld(targetSvg.x, targetSvg.y);
-    const tx = Math.max(-46, Math.min(46, w.x));
-    const tz = Math.max(-28, Math.min(28, w.z));
-    this.controls.target.set(tx, 0, tz);
-    this.camera.position.set(tx + offsetObj.x, offsetObj.y, tz + offsetObj.z);
-    this.controls.update();
+    this.cameraController.setCameraInstant(targetSvg, offsetObj);
   }
 
   flyToTourShot(targetSvg, camOffset, durationMs = 1350, orbitDriftRad = 0, driftDurationSec = 6.0) {
-    const w = svgToWorld(targetSvg.x, targetSvg.y);
-    const tx = Math.max(-46, Math.min(46, w.x));
-    const tz = Math.max(-28, Math.min(28, w.z));
-    const destTarget = new Vector3(tx, 0, tz);
-    const destPos = new Vector3(tx + camOffset.x, camOffset.y, tz + camOffset.z);
-    this.animateCameraTo(destPos, destTarget, durationMs, {
-      easeInOut: true,
-      onDone: () => {
-        if (Math.abs(orbitDriftRad) > 1e-4) {
-          this.tourDrift = {
-            baseOffset: new Vector3(camOffset.x, camOffset.y, camOffset.z),
-            target: destTarget.clone(),
-            startTime: performance.now(),
-            durationMs: Math.max(1000, driftDurationSec * 1000),
-            totalAngle: orbitDriftRad
-          };
-        }
-      }
-    });
+    this.cameraController.flyToTourShot(targetSvg, camOffset, durationMs, orbitDriftRad, driftDurationSec);
   }
 
   stopTourDrift() {
-    this.tourDrift = null;
+    this.cameraController.stopTourDrift();
   }
 
   getWebGLCanvas() {
@@ -5964,65 +5305,13 @@ export class WarSandtableScene {
       this.lastFrameTime = now;
       this.elapsed += dt;
 
-      if (this.cameraAnim) {
-        const rawT = Math.min(1, (now - this.cameraAnim.startTime) / this.cameraAnim.duration);
-        const ease = this.cameraAnim.easeInOut
-          ? (rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2)
-          : (1 - Math.pow(1 - rawT, 3));
-        this.camera.position.lerpVectors(this.cameraAnim.startPos, this.cameraAnim.endPos, ease);
-        this.controls.target.lerpVectors(this.cameraAnim.startTarget, this.cameraAnim.endTarget, ease);
-        if (rawT >= 1) {
-          const cb = this.cameraAnim.onDone;
-          this.cameraAnim = null;
-          cb?.();
-        }
-      } else if (this.tourDrift) {
-        const d = this.tourDrift;
-        const frac = Math.min(1, (now - d.startTime) / d.durationMs);
-        const angle = d.totalAngle * frac;
-        const cosA = Math.cos(angle);
-        const sinA = Math.sin(angle);
-        const bx = d.baseOffset.x;
-        const bz = d.baseOffset.z;
-        this.controls.target.copy(d.target);
-        this.camera.position.set(
-          d.target.x + bx * cosA - bz * sinA,
-          d.baseOffset.y,
-          d.target.z + bx * sinA + bz * cosA
-        );
-        if (frac >= 1) this.tourDrift = null;
-      }
-
-      this.controls.target.x = Math.max(-52, Math.min(52, this.controls.target.x));
-      this.controls.target.z = Math.max(-34, Math.min(34, this.controls.target.z));
-      this.controls.target.y = 0;
-      this.controls.update();
+      this.cameraController.stepMotion(now);
 
       this.animateScene(dt);
 
-      let shaking = false;
-      if (this.wgShake) {
-        const sT = (now - this.wgShake.startTime) / this.wgShake.duration;
-        if (sT >= 1) {
-          this.wgShake = null;
-        } else {
-          const decay = 1 - sT;
-          const amp = this.wgShake.intensity * decay * decay;
-          this._shakeOffset.set(
-            Math.sin(now * 0.095) * amp,
-            Math.cos(now * 0.13) * amp * 0.45,
-            Math.sin(now * 0.115 + 1.3) * amp
-          );
-          this.camera.position.add(this._shakeOffset);
-          shaking = true;
-        }
-      }
-
+      this.cameraController.beginRenderShake(now);
       this.renderer.render(this.scene, this.camera);
-
-      if (shaking) {
-        this.camera.position.sub(this._shakeOffset);
-      }
+      this.cameraController.endRenderShake();
 
       this.callbacks.onFrame?.();
     };
