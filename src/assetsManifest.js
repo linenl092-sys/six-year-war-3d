@@ -10,11 +10,11 @@ export const PORTRAIT_PATHS = {
   cmd_lorenz: './assets/portraits/cmd_lorenz.jpg',
   cmd_soren: './assets/portraits/cmd_soren.jpg',
   cmd_lynn: './assets/portraits/cmd_lynn.jpg',
-  // 已生成之執政流派領袖油畫立繪（其餘 4 位待配額重置或手動補圖後取消註解即可自動啟用）
+  // 已生成之執政流派領袖油畫立繪（其餘 2 位待伺服器容量恢復或手動補圖後取消註解即可自動啟用）
   // cmd_admiral: './assets/portraits/cmd_admiral.jpg',
-  doc_technocrat: './assets/portraits/doc_technocrat.jpg'
-  // doc_youth: './assets/portraits/doc_youth.jpg',
-  // doc_military: './assets/portraits/doc_military.jpg',
+  doc_technocrat: './assets/portraits/doc_technocrat.jpg',
+  doc_youth: './assets/portraits/doc_youth.jpg',
+  doc_military: './assets/portraits/doc_military.jpg'
   // doc_chamber: './assets/portraits/doc_chamber.jpg'
 };
 
