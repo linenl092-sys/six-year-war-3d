@@ -10,6 +10,7 @@ import {
   getEventIllustrationUrl,
   getEndingIllustrationUrl
 } from './assetsManifest.js';
+import { formatSaveTimestamp, isDesktopSaveAvailable } from './saveManager.js';
 import {
   GAME_DIFFICULTIES,
   THEATERS_DATA,
@@ -159,6 +160,7 @@ export class GameUI {
         <div id="gm-playback-bar" class="panel gm-playback-bar hidden" role="status"></div>
         <div id="gm-float-layer" class="gm-float-layer" aria-hidden="true"></div>
         <div id="gm-modal-layer" class="gm-modal-layer hidden" aria-live="polite"></div>
+        <div id="gm-saves-layer" class="gm-modal-layer hidden" role="dialog" aria-modal="true" aria-label="總署長多槽存讀檔"></div>
         <div id="gm-event-pill-wrap" class="gm-event-pill-wrap hidden"></div>
         <div id="gm-toast" class="gm-toast hidden" role="status"></div>
       `;
@@ -172,6 +174,7 @@ export class GameUI {
         playbackBar: this.root.querySelector('#gm-playback-bar'),
         floatLayer: this.root.querySelector('#gm-float-layer'),
         modalLayer: this.root.querySelector('#gm-modal-layer'),
+        savesLayer: this.root.querySelector('#gm-saves-layer'),
         eventPillWrap: this.root.querySelector('#gm-event-pill-wrap'),
         toast: this.root.querySelector('#gm-toast')
       };
@@ -225,6 +228,10 @@ export class GameUI {
         this.handlers.onCloseGuide?.();
         return;
       }
+      if (e.target === this.el?.savesLayer) {
+        this.handlers.onCloseSaves?.();
+        return;
+      }
       const btn = e.target.closest('button');
       if (!btn || btn.disabled) return;
       const act = btn.dataset.gmAct;
@@ -233,7 +240,20 @@ export class GameUI {
       const unitId = btn.dataset.gmUnit;
       if (!act || GM_FAST_ACTS.has(act)) return;
 
-      if (act === 'tab') {
+      if (act === 'undo-plan') {
+        this.handlers.onUndoPlan?.();
+      } else if (act === 'open-saves') {
+        this.handlers.onOpenSaves?.();
+      } else if (act === 'close-saves') {
+        this.handlers.onCloseSaves?.();
+      } else if (act === 'save-slot') {
+        const input = this.el?.savesLayer?.querySelector(`input[data-gm-slot-label="${id}"]`);
+        this.handlers.onSaveSlot?.(id, input ? input.value : '');
+      } else if (act === 'load-slot') {
+        this.handlers.onLoadSlot?.(id);
+      } else if (act === 'delete-slot') {
+        this.handlers.onDeleteSlot?.(id);
+      } else if (act === 'tab') {
         this.dockTab = id;
         this.handlers.onRefresh?.();
       } else if (act === 'left-tab') {
@@ -659,7 +679,54 @@ export class GameUI {
     this.renderDock(s, vis, cost, engine, Boolean(currentEvent), uiState);
     this.renderReportBar(s, uiState);
     this.renderModal(s, currentEvent, engine, uiState);
+    this.renderSavesModal(uiState);
     this.syncLayoutMetrics();
+  }
+
+  renderSavesModal(uiState = {}) {
+    const layer = this.el?.savesLayer;
+    if (!layer) return;
+    if (!uiState.savesOpen) {
+      layer.classList.add('hidden');
+      layer.innerHTML = '';
+      return;
+    }
+    const slots = uiState.saveSlots || [];
+    const canSave = !uiState.directorSpecActive && !uiState.isPlayingTurn;
+    const desktopBadge = isDesktopSaveAvailable()
+      ? '<span class="save-desk-badge">🖥 本機磁碟同步</span>'
+      : '<span class="save-desk-badge web">🌐 瀏覽器存檔</span>';
+    const rowsHtml = slots.map((slot) => `
+      <div class="save-slot-row ${slot.exists ? 'filled' : 'empty'}">
+        <div class="save-slot-head">
+          <span class="save-slot-tag">${slot.isAuto ? 'AUTO' : esc(slot.defaultName)}</span>
+          ${slot.isAuto
+            ? `<strong class="save-slot-name">${esc(slot.label)}</strong>`
+            : `<input type="text" class="save-slot-input" data-gm-slot-label="${esc(slot.slotId)}" value="${esc(slot.label)}" maxlength="28" placeholder="${esc(slot.defaultName)}" />`}
+          <span class="save-slot-time mono">${slot.exists ? esc(formatSaveTimestamp(slot.savedAt)) : '空槽位'}</span>
+        </div>
+        <div class="save-slot-meta">${slot.exists ? esc(slot.summary || '總署長存檔') : '尚無存檔資料'}</div>
+        <div class="save-slot-actions">
+          ${!slot.isAuto ? `<button type="button" class="ctrl-btn small" data-gm-act="save-slot" data-gm-id="${esc(slot.slotId)}" ${!canSave ? 'disabled' : ''}>💾 儲存</button>` : ''}
+          <button type="button" class="gm-mini-toggle ${slot.exists ? 'active' : ''}" data-gm-act="load-slot" data-gm-id="${esc(slot.slotId)}" ${!slot.exists ? 'disabled' : ''}>▶ 讀取</button>
+          <button type="button" class="ctrl-btn small" data-gm-act="delete-slot" data-gm-id="${esc(slot.slotId)}" ${!slot.exists ? 'disabled' : ''}>刪除</button>
+        </div>
+      </div>
+    `).join('');
+
+    layer.classList.remove('hidden');
+    layer.innerHTML = `
+      <section class="panel save-slots-modal">
+        <header class="save-modal-head">
+          <div>
+            <div class="gm-m-code mono">DIRECTOR SAVE MANAGER · v7.5 ${desktopBadge}</div>
+            <h2 class="gm-m-title" style="margin:2px 0 0">總署長多槽存／讀檔管理</h2>
+          </div>
+          <button type="button" class="ctrl-btn small" data-gm-act="close-saves">關閉 ✕</button>
+        </header>
+        <div class="save-slots-list">${rowsHtml}</div>
+      </section>
+    `;
   }
 
   _ensureSpectatorBarDom() {
@@ -863,6 +930,7 @@ export class GameUI {
         })}
       </div>
       <div class="gm-top-toggles">
+        <button type="button" class="gm-mini-toggle" data-gm-act="open-saves" title="開啟總署長多槽存／讀檔管理">💾 存檔</button>
         <button type="button" class="gm-mini-toggle gm-spec-launch-btn ${uiState.directorSpecActive ? 'spec-active' : ''}" data-gm-act="open-spec-setup" title="開啟總署長 AI 自動推演觀戰設定">👁 AI 觀戰</button>
         <button type="button" class="gm-mini-toggle gm-guide-btn ${uiState.guideOpen ? 'active' : ''}" data-gm-act="open-guide" title="開啟總署長新手指引 (H)">？指引</button>
         <button type="button" class="gm-mini-toggle ${popOn ? 'active' : ''}" data-gm-act="toggle-popdots" title="切換 3D 紫點人口連動（隨死難熄滅）">紫點 ${popOn ? '開' : '關'}</button>
@@ -1394,6 +1462,7 @@ export class GameUI {
         </div>
         <div class="gm-order-strip">${chipStripHtml}</div>
         <div class="gm-dock-exec">
+          <button type="button" class="ctrl-btn small" data-gm-act="undo-plan" ${locked || !engine?.canUndoPlan?.() ? 'disabled' : ''} title="撤銷本季最後一項規劃操作 (Ctrl+Z)">↩ 撤銷${(engine?.getPlanUndoCount?.() || 0) > 0 ? ` (${engine.getPlanUndoCount()})` : ''}</button>
           ${orderChips.length > 0 ? `<button type="button" class="ctrl-btn small" data-gm-act="clear-orders" ${locked ? 'disabled' : ''}>清空</button>` : ''}
           <button type="button" class="gm-exec-btn" data-gm-act="execute" ${locked ? 'disabled' : ''}>
             ${isSpec ? (uiState.directorSpecPaused ? '觀戰已暫停' : 'AI 觀戰中…') : isPlaying ? '戰局演播中…' : needDoctrine ? '先定調流派' : hasPendingEvent ? '先裁示公文' : '執行本季指令 ▸'}
@@ -1910,6 +1979,21 @@ export class GameUI {
       const displayEventBody = isInfernoGreygull
         ? `${currentEvent.body} 【🔥 煉獄 1v15 警告】聯邦早已決定撕毀停戰談判、強制維持敵對圍攻，即使讓渡灰鷗礁也無法使聯邦退戰中立！`
         : currentEvent.body;
+      const charPortraitUrl = currentEvent.characterId ? getPortraitUrl(currentEvent.characterId) : null;
+      const charColor = currentEvent.characterColor || '#eab308';
+      const charBarHtml = currentEvent.characterName
+        ? `
+          <div class="gm-ev-char-bar" style="--char-col:${esc(charColor)}">
+            ${charPortraitUrl
+              ? `<img class="gm-ev-char-avatar" src="${esc(charPortraitUrl)}" alt="${esc(currentEvent.characterName)}" />`
+              : `<span class="gm-ev-char-avatar monogram" style="color:${esc(charColor)};border-color:${esc(charColor)}">${esc(currentEvent.characterName.slice(0, 1))}</span>`}
+            <div class="gm-ev-char-meta">
+              <div class="gm-ev-char-name"><strong>${esc(currentEvent.characterName)}</strong>${currentEvent.arcName ? `<span class="gm-ev-arc-badge">📜 ${esc(currentEvent.arcName)}${currentEvent.arcStep ? ` · 第 ${currentEvent.arcStep} 幕` : ''}</span>` : ''}</div>
+              ${currentEvent.characterRole ? `<div class="gm-ev-char-role">${esc(currentEvent.characterRole)}</div>` : ''}
+            </div>
+          </div>
+        `
+        : '';
       ml.innerHTML = `
         <section class="panel gm-modal gm-event">
           <div class="art-banner art-banner-event">
@@ -1923,6 +2007,7 @@ export class GameUI {
               </div>
             </div>
           </div>
+          ${charBarHtml}
           <h2 class="gm-m-title">${esc(currentEvent.title)}</h2>
           <p class="gm-m-body">${esc(displayEventBody)}</p>
           <div class="gm-choices">

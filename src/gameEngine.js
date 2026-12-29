@@ -339,6 +339,7 @@ export class GameEngine {
 
   reset(difficulty = this.difficulty || 'standard', options = {}) {
     this.difficulty = GAME_DIFFICULTIES[difficulty] ? difficulty : 'standard';
+    this.planUndoStack = [];
     const isInferno = this.difficulty === 'inferno';
 
     const theaters = {};
@@ -3072,10 +3073,14 @@ export class GameEngine {
     if (truceCard) pushCard(truceCard);
     if (fixedCard) pushCard(fixedCard);
 
+    const queuedArcs = new Set(s.eventQueue.map((e) => e?.arcName).filter(Boolean));
     for (const card of dynamicHits) {
       if (card.id === 'ev_y2q4_blueline_truce') continue;
       if (s.eventQueue.length >= 2) break;
+      // 同一季避免連塞兩張同一人物線事件，確保節奏豐富不洗頻
+      if (card.arcName && queuedArcs.has(card.arcName)) continue;
       pushCard(card);
+      if (card.arcName) queuedArcs.add(card.arcName);
     }
   }
 
@@ -3293,11 +3298,64 @@ export class GameEngine {
     return { ok: true, turn: s.turn, direction };
   }
 
+  // ==================== 本季規劃悔棋（Plan Undo Stack） ====================
+
+  pushPlanUndo(label = '上一步規劃') {
+    if (!this.state || this.state.ending) return false;
+    if (!Array.isArray(this.planUndoStack)) this.planUndoStack = [];
+    try {
+      const snap = {
+        label: String(label || '上一步規劃').slice(0, 28),
+        unitOrders: JSON.parse(JSON.stringify(this.state.unitOrders || {})),
+        policyOrders: JSON.parse(JSON.stringify(this.state.policyOrders || [])),
+        railSabotage: JSON.parse(JSON.stringify(this.state.railSabotage || {})),
+        industry: { ...this.normalizeIndustry() },
+        breadRation: this.state.breadRation
+      };
+      this.planUndoStack.push(snap);
+      if (this.planUndoStack.length > 15) this.planUndoStack.shift();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  canUndoPlan() {
+    return Array.isArray(this.planUndoStack) && this.planUndoStack.length > 0 && !this.state?.ending;
+  }
+
+  getPlanUndoCount() {
+    return Array.isArray(this.planUndoStack) ? this.planUndoStack.length : 0;
+  }
+
+  clearPlanUndo() {
+    this.planUndoStack = [];
+  }
+
+  undoLastPlanAction() {
+    if (!this.canUndoPlan()) {
+      return { ok: false, reason: '本季尚無可撤銷的規劃步驟' };
+    }
+    const snap = this.planUndoStack.pop();
+    this.state.unitOrders = snap.unitOrders;
+    this.state.policyOrders = snap.policyOrders;
+    this.state.railSabotage = snap.railSabotage;
+    this.state.industry = snap.industry;
+    this.state.breadRation = snap.breadRation;
+    this.recomputeSupply();
+    return {
+      ok: true,
+      label: snap.label,
+      remaining: this.planUndoStack.length
+    };
+  }
+
   executeTurn() {
     const s = this.state;
     if (s.ending) return { ok: false, reason: '戰局已終止。' };
     if (this.getCurrentEvent()) return { ok: false, reason: '請先裁示本季議會公文。' };
     if (this.needsDoctrineChoice()) return { ok: false, reason: '第 1 年 Q3 須先定調總署執政路線。' };
+    this.clearPlanUndo();
 
     const turnExecuted = s.turn;
     const prevSnapshot = {

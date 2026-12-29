@@ -2944,7 +2944,7 @@ export class WarSandtableScene {
           };
         }
       }
-      const cityTargets = this.wgCityNodes.map((n) => n.hitMesh);
+      const cityTargets = this.wgCityNodes.filter((n) => n.group.visible).map((n) => n.hitMesh);
       if (cityTargets.length > 0) {
         const cHits = this.raycaster.intersectObjects(cityTargets, false);
         if (cHits.length > 0) {
@@ -5402,6 +5402,7 @@ export class WarSandtableScene {
     const tmp = this._projVec;
     const out = [];
     for (const c of this.wargameView.cities) {
+      if (c.outOfScenario) continue;
       const node = this.wgCityNodeById.get(c.id);
       const posY = (node ? node.group.position.y : 1.1) + (c.isOutpost ? 0.44 : 0.55);
       const world = svgToWorld(c.coords.x, c.coords.y);
@@ -5510,6 +5511,11 @@ export class WarSandtableScene {
     for (const c of wgView.cities || []) {
       const node = this.wgCityNodeById.get(c.id);
       if (!node) continue;
+      if (c.outOfScenario) {
+        node.group.visible = false;
+        continue;
+      }
+      node.group.visible = true;
       node.data = c;
       node.highlight = c.highlight;
 

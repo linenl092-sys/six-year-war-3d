@@ -50,14 +50,21 @@ import {
   getAirborneTargets,
   getCityDistanceKm
 } from './wargameData.js';
+import {
+  WG_SCENARIOS,
+  WG_SCENARIO_BY_ID,
+  WG_TUTORIAL_STEPS,
+  getScenarioActiveCitySet
+} from './wargameScenarios.js';
 
 const AI_MAX_UNITS = 12;
 const AI_MAX_STEPS = 40;
 const MAX_LOGS = 60;
 const MAX_SAVE_LOGS = 50;
 const MAX_SAVE_SNAPSHOTS = 80;
+const MAX_UNDO_STEPS = 15;
 
-export const WARGAME_SAVE_VERSION = 53;
+export const WARGAME_SAVE_VERSION = 54;
 export const WARGAME_SAVE_STORAGE_KEY = 'sixYearWar_wargameSave_v53';
 
 function getDefaultStorage() {
@@ -87,7 +94,7 @@ export function loadWargameSaveRaw(storage = getDefaultStorage()) {
     if (
       !parsed ||
       typeof parsed !== 'object' ||
-      parsed.version !== WARGAME_SAVE_VERSION ||
+      (parsed.version !== 53 && parsed.version !== WARGAME_SAVE_VERSION) ||
       !WG_MODE_BY_ID[parsed.mode] ||
       !parsed.cities ||
       typeof parsed.cities !== 'object' ||
@@ -127,7 +134,7 @@ export function getWargameSaveSummary(raw) {
   if (
     !raw ||
     typeof raw !== 'object' ||
-    raw.version !== WARGAME_SAVE_VERSION ||
+    (raw.version !== 53 && raw.version !== WARGAME_SAVE_VERSION) ||
     !WG_MODE_BY_ID[raw.mode] ||
     !isValidFactionId(raw.activeFaction) ||
     !Number.isFinite(raw.turn) ||
@@ -139,13 +146,18 @@ export function getWargameSaveSummary(raw) {
     return null;
   }
   const modeDef = WG_MODE_BY_ID[raw.mode];
+  const scId = WG_SCENARIO_BY_ID[raw.scenarioId] ? raw.scenarioId : 'grand_campaign';
+  const scDef = WG_SCENARIO_BY_ID[scId];
   const turn = Math.max(1, Math.floor(raw.turn));
   const season = getSeasonForTurn(turn);
   return {
     mode: raw.mode,
     modeTitle: modeDef.title,
     modeSubtitle: modeDef.subtitle,
+    scenarioId: scId,
+    scenarioTitle: scDef?.title || '東大陸全面戰役',
     turn,
+    turnLimit: scDef?.turnLimit || null,
     seasonIcon: season.icon,
     seasonName: season.name,
     activeFaction: raw.activeFaction,
@@ -179,8 +191,10 @@ export class WargameEngine {
     this.seed = Number.isFinite(options.seed) ? (options.seed >>> 0) : makeRandomWargameSeed(0);
     this.prngState = this.seed;
     this.state = null;
+    this.undoStack = [];
     this.reset(options.mode || 'republic_vs_ai', this.seed, {
-      fogOfWar: Boolean(options.fogOfWar)
+      fogOfWar: Boolean(options.fogOfWar),
+      scenarioId: options.scenarioId || 'grand_campaign'
     });
   }
 
@@ -189,22 +203,46 @@ export class WargameEngine {
     return this.prngState / 0xffffffff;
   }
 
+  getScenario() {
+    return WG_SCENARIO_BY_ID[this.state?.scenarioId] || WG_SCENARIO_BY_ID.grand_campaign;
+  }
+
+  isCityActive(cityId) {
+    const activeSet = getScenarioActiveCitySet(this.state?.scenarioId);
+    if (!activeSet) return Boolean(WG_CITY_BY_ID[cityId]);
+    return activeSet.has(cityId);
+  }
+
+  getActiveCities() {
+    const activeSet = getScenarioActiveCitySet(this.state?.scenarioId);
+    if (!activeSet) return WG_CITIES;
+    return WG_CITIES.filter((c) => activeSet.has(c.id));
+  }
+
   reset(mode = 'republic_vs_ai', seed = undefined, options = {}) {
-    const validMode = WG_MODE_BY_ID[mode] ? mode : 'republic_vs_ai';
+    const scenarioId = WG_SCENARIO_BY_ID[options?.scenarioId] ? options.scenarioId : 'grand_campaign';
+    const scenario = WG_SCENARIO_BY_ID[scenarioId];
+    const requestedMode = WG_MODE_BY_ID[mode] ? mode : (scenario.defaultMode || 'republic_vs_ai');
+    const validMode = Array.isArray(scenario.allowedModes) && !scenario.allowedModes.includes(requestedMode)
+      ? (scenario.defaultMode || scenario.allowedModes[0] || 'republic_vs_ai')
+      : requestedMode;
     this.seed = Number.isFinite(seed) ? (seed >>> 0) : makeRandomWargameSeed(this.seed);
     this.prngState = this.seed;
+    this.undoStack = [];
 
     const cityOwners = {};
     const sabotageTurns = {};
     const mineClearedTurns = {};
     for (const c of WG_CITIES) {
-      cityOwners[c.id] = c.initialOwner;
+      const ovOwner = scenario.initialOwners?.[c.id];
+      cityOwners[c.id] = isValidOwnerId(ovOwner) ? ovOwner : c.initialOwner;
       sabotageTurns[c.id] = 0;
       mineClearedTurns[c.id] = 0;
     }
 
+    const initUnitsDef = Array.isArray(scenario.initialUnits) ? scenario.initialUnits : WG_INITIAL_UNITS;
     let seq = 1;
-    const units = WG_INITIAL_UNITS.map((u) => ({
+    const units = initUnitsDef.map((u) => ({
       id: `wg_${u.faction}_${seq++}`,
       faction: u.faction,
       type: u.type,
@@ -225,6 +263,7 @@ export class WargameEngine {
     }));
 
     const commanders = {};
+    const customCmdMap = scenario.initialCommanders;
     for (const def of Object.values(WG_COMMANDERS)) {
       const stateEntry = {
         id: def.id,
@@ -233,9 +272,12 @@ export class WargameEngine {
         cooldown: 0
       };
       if (def.id === 'cmd_lorenz') stateEntry.lastStandUsed = false;
-      if (def.initialCityId) {
-        const host = units.find((u) => u.faction === def.faction && u.cityId === def.initialCityId);
-        if (host && !host.commanderId) {
+      const targetCityId = customCmdMap !== null && customCmdMap !== undefined
+        ? customCmdMap[def.id]
+        : def.initialCityId;
+      if (targetCityId) {
+        const host = units.find((u) => u.faction === def.faction && u.cityId === targetCityId && !u.commanderId);
+        if (host) {
           host.commanderId = def.id;
           stateEntry.unitId = host.id;
         }
@@ -243,18 +285,32 @@ export class WargameEngine {
       commanders[def.id] = stateEntry;
     }
 
+    const initIp = scenario.initialIp || WG_INITIAL_IP;
+    const initCp = scenario.initialCp || { republic: WG_INITIAL_CP, coalition: WG_INITIAL_CP };
+    const tutorial = scenario.isTutorial
+      ? {
+          active: true,
+          stepIndex: 0,
+          completedIds: [],
+          movedOnce: false,
+          entrenchedOnce: false,
+          skipped: false
+        }
+      : null;
+
     this.state = {
+      scenarioId,
       mode: validMode,
-      fogOfWar: validMode === 'ai_spectator' ? false : Boolean(options?.fogOfWar),
+      fogOfWar: (validMode === 'ai_spectator' || scenario.isTutorial) ? false : Boolean(options?.fogOfWar),
       turn: 1,
       activeFaction: 'republic',
       ip: {
-        republic: WG_INITIAL_IP.republic,
-        coalition: WG_INITIAL_IP.coalition
+        republic: initIp.republic ?? WG_INITIAL_IP.republic,
+        coalition: initIp.coalition ?? WG_INITIAL_IP.coalition
       },
       cp: {
-        republic: WG_INITIAL_CP,
-        coalition: WG_INITIAL_CP
+        republic: initCp.republic ?? WG_INITIAL_CP,
+        coalition: initCp.coalition ?? WG_INITIAL_CP
       },
       powerCooldowns: {
         republic: {},
@@ -276,6 +332,7 @@ export class WargameEngine {
         coalition: {}
       },
       units,
+      tutorial,
       extendedMode: false,
       victory: null,
       stats: {
@@ -300,13 +357,132 @@ export class WargameEngine {
 
     this.recomputeSupply();
     const fowNote = this.state.fogOfWar ? '（已啟用戰爭迷霧）' : '';
+    const scLabel = scenarioId !== 'grand_campaign' ? `【${scenario.title}】` : '';
     this.addLog(
       'system',
-      `戰棋開局：${WG_MODE_BY_ID[validMode].title}（${WG_MODE_BY_ID[validMode].subtitle}）${fowNote}，由兩姑寺先手行動。`,
+      `戰棋開局：${scLabel}${WG_MODE_BY_ID[validMode].title}${fowNote}，由兩姑寺先手行動。`,
       'info'
     );
-    this._recordSnapshot('開局部署：東大陸戰雲密布');
+    this._recordSnapshot(`開局部署：${scenario.title}`);
     return this.state;
+  }
+
+  // ==================== 回合內悔棋系統（Undo Stack） ====================
+
+  pushUndoSnapshot(label = '') {
+    if (!this.state || this.state.victory) return false;
+    try {
+      const snap = this.serializeState();
+      this.undoStack.push({ label: String(label || '上一步動作').slice(0, 32), snap });
+      if (this.undoStack.length > MAX_UNDO_STEPS) {
+        this.undoStack.shift();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  canUndo() {
+    return this.undoStack.length > 0 && !this.state?.victory;
+  }
+
+  getUndoCount() {
+    return this.undoStack.length;
+  }
+
+  getLastUndoLabel() {
+    if (this.undoStack.length === 0) return '';
+    return this.undoStack[this.undoStack.length - 1].label || '';
+  }
+
+  clearUndoStack() {
+    this.undoStack = [];
+  }
+
+  undoLastAction() {
+    if (this.undoStack.length === 0) {
+      return { ok: false, reason: '本回合尚無可悔棋的操作' };
+    }
+    const entry = this.undoStack.pop();
+    const savedStack = this.undoStack;
+    const res = this.loadSerializedState(entry.snap, { preserveUndoStack: true });
+    this.undoStack = savedStack;
+    if (!res.ok) return res;
+    return {
+      ok: true,
+      label: entry.label,
+      remaining: this.undoStack.length
+    };
+  }
+
+  // ==================== 5 回合互動教學追蹤 ====================
+
+  getTutorialState() {
+    const tut = this.state?.tutorial;
+    if (!tut || !tut.active || tut.skipped) return null;
+    const curStep = WG_TUTORIAL_STEPS[tut.stepIndex] || null;
+    return {
+      active: true,
+      stepIndex: tut.stepIndex,
+      totalSteps: WG_TUTORIAL_STEPS.length,
+      completedIds: [...(tut.completedIds || [])],
+      currentStep: curStep ? {
+        id: curStep.id,
+        stepNum: curStep.stepNum,
+        title: curStep.title,
+        objective: curStep.objective,
+        tip: curStep.tip,
+        hintCityId: curStep.hintCityId
+      } : null,
+      allDone: tut.stepIndex >= WG_TUTORIAL_STEPS.length
+    };
+  }
+
+  evaluateTutorialProgress(actionInfo = null) {
+    const tut = this.state?.tutorial;
+    if (!tut || !tut.active || tut.skipped) return { advanced: false };
+    if (actionInfo?.kind === 'move') tut.movedOnce = true;
+    if (actionInfo?.kind === 'entrench') tut.entrenchedOnce = true;
+
+    const prevIndex = tut.stepIndex;
+    const completedSet = new Set(tut.completedIds || []);
+    let completedStep = null;
+
+    while (tut.stepIndex < WG_TUTORIAL_STEPS.length) {
+      const step = WG_TUTORIAL_STEPS[tut.stepIndex];
+      let done = false;
+      try {
+        done = Boolean(step.check(this));
+      } catch {
+        done = false;
+      }
+      if (!done) break;
+      if (!completedSet.has(step.id)) {
+        completedSet.add(step.id);
+        completedStep = step;
+      }
+      tut.stepIndex++;
+    }
+
+    tut.completedIds = Array.from(completedSet);
+    if (tut.stepIndex > prevIndex && completedStep) {
+      const nextStep = WG_TUTORIAL_STEPS[tut.stepIndex] || null;
+      this.addLog('system', `🎓 教學完成步驟 ${completedStep.stepNum}：【${completedStep.title}】${nextStep ? ` → 下一目標：【${nextStep.title}】` : '！'}`, 'good');
+      return {
+        advanced: true,
+        completedStep: { id: completedStep.id, stepNum: completedStep.stepNum, title: completedStep.title },
+        nextStep: nextStep ? { id: nextStep.id, stepNum: nextStep.stepNum, title: nextStep.title, hintCityId: nextStep.hintCityId } : null
+      };
+    }
+    return { advanced: false };
+  }
+
+  skipTutorial() {
+    if (!this.state?.tutorial) return false;
+    this.state.tutorial.skipped = true;
+    this.addLog('system', '已略過互動教學提示，可自由完成戰役。', 'info');
+    return true;
   }
 
   addLog(faction, text, tone = 'info') {
@@ -507,19 +683,21 @@ export class WargameEngine {
   // ==================== v5.0 戰爭迷霧（偵察視野） ====================
 
   getVisibleCities(faction = this.getViewingFaction()) {
+    const activeCities = this.getActiveCities();
     if (!this.state.fogOfWar || faction === 'all') {
-      return new Set(WG_CITIES.map((c) => c.id));
+      return new Set(activeCities.map((c) => c.id));
     }
     const visible = new Set();
     const addWithAdj1 = (cid) => {
+      if (!this.isCityActive(cid)) return;
       visible.add(cid);
       for (const e of (WG_ADJ[cid] || [])) {
-        visible.add(e.to);
+        if (this.isCityActive(e.to)) visible.add(e.to);
       }
     };
 
     // 1. 所有己方控制城及相鄰 1 跳
-    for (const c of WG_CITIES) {
+    for (const c of activeCities) {
       if (this.state.cityOwners[c.id] === faction) {
         addWithAdj1(c.id);
       }
@@ -530,18 +708,18 @@ export class WargameEngine {
       addWithAdj1(u.cityId);
       if (u.type === 'airborne') {
         const airScoutKm = this.getUnitAirborneRangeKm(u);
-        for (const c of WG_CITIES) {
+        for (const c of activeCities) {
           if (getCityDistanceKm(u.cityId, c.id) <= airScoutKm) {
             visible.add(c.id);
           }
         }
       } else if (u.type === 'fleet') {
         for (const e1 of (WG_ADJ[u.cityId] || [])) {
-          if (e1.type !== 'sea') continue;
+          if (e1.type !== 'sea' || !this.isCityActive(e1.to)) continue;
           const c1 = WG_CITY_BY_ID[e1.to];
           if (c1?.isPort) visible.add(e1.to);
           for (const e2 of (WG_ADJ[e1.to] || [])) {
-            if (e2.type !== 'sea') continue;
+            if (e2.type !== 'sea' || !this.isCityActive(e2.to)) continue;
             const c2 = WG_CITY_BY_ID[e2.to];
             if (c2?.isPort) visible.add(e2.to);
           }
@@ -620,13 +798,14 @@ export class WargameEngine {
   getEngineerTargets(projectId, faction = this.state.activeFaction) {
     const proj = WG_ENGINEER_BY_ID[projectId];
     if (!proj) return [];
+    const activeCities = this.getActiveCities();
     if (projectId === 'repair_bridge') {
-      return WG_CITIES
+      return activeCities
         .filter((c) => !c.neutral && this.state.cityOwners[c.id] === faction && this.isCitySabotaged(c.id))
         .map((c) => ({ cityId: c.id, label: c.shortName }));
     }
     if (projectId === 'build_airfield') {
-      return WG_CITIES
+      return activeCities
         .filter((c) => (
           !c.neutral &&
           this.state.cityOwners[c.id] === faction &&
@@ -773,14 +952,16 @@ export class WargameEngine {
    * - 末段（overland）：從已連通幹線的己方未斷橋城市，沿 land 邊延伸 1 跳
    */
   recomputeSupply() {
+    const scSupply = this.getScenario().supplySources || WG_SUPPLY_SOURCES;
     for (const faction of ['republic', 'coalition']) {
-      const cfg = WG_SUPPLY_SOURCES[faction];
+      const cfg = scSupply[faction] || WG_SUPPLY_SOURCES[faction];
       const supplied = {};
       const trunkQueue = [];
       const trunkList = [];
 
       // 永久核心補給源：即使遭破襲仍可自給，但斷橋時不得對外轉運
-      for (const cid of cfg.permanent) {
+      for (const cid of cfg.permanent || []) {
+        if (!this.isCityActive(cid)) continue;
         if (this.state.cityOwners[cid] === faction) {
           supplied[cid] = 'trunk';
           if (!this.isCitySabotaged(cid)) {
@@ -791,7 +972,8 @@ export class WargameEngine {
       }
 
       // 奪下後啟用的資源補給樞紐：須未斷橋才成為額外根節點
-      for (const cid of cfg.capturable) {
+      for (const cid of cfg.capturable || []) {
+        if (!this.isCityActive(cid)) continue;
         if (this.state.cityOwners[cid] === faction && !this.isCitySabotaged(cid) && !supplied[cid]) {
           supplied[cid] = 'trunk';
           trunkQueue.push(cid);
@@ -807,6 +989,7 @@ export class WargameEngine {
         for (const edge of adj) {
           if (edge.type !== 'rail' && edge.type !== 'sea') continue;
           const next = edge.to;
+          if (!this.isCityActive(next)) continue;
           if (supplied[next]) continue;
           if (this.state.cityOwners[next] !== faction) continue;
           if (this.isCitySabotaged(next)) continue;
@@ -830,6 +1013,7 @@ export class WargameEngine {
         for (const edge of adj) {
           if (edge.type !== 'land') continue;
           const next = edge.to;
+          if (!this.isCityActive(next)) continue;
           if (supplied[next]) continue;
           if (this.state.cityOwners[next] !== faction) continue;
           if (this.isCitySabotaged(next)) continue;
@@ -847,12 +1031,14 @@ export class WargameEngine {
   }
 
   getCitySupplyState(cityId, faction = null) {
+    if (!this.isCityActive(cityId)) return false;
     const owner = faction || this.state.cityOwners[cityId];
     if (owner !== 'republic' && owner !== 'coalition') return false;
     return this.state.suppliedCities[owner]?.[cityId] || false;
   }
 
   getCityIpYield(cityId) {
+    if (!this.isCityActive(cityId)) return 0;
     const c = WG_CITY_BY_ID[cityId];
     if (!c || c.neutral) return 0;
     const raw = c.baseIp + (c.resourceBonus || 0);
@@ -862,7 +1048,7 @@ export class WargameEngine {
   getFactionCpPerTurn(faction) {
     let bonus = 0;
     const sources = [];
-    for (const c of WG_CITIES) {
+    for (const c of this.getActiveCities()) {
       if ((c.cpBonus || 0) > 0 && this.state.cityOwners[c.id] === faction) {
         bonus += c.cpBonus;
         sources.push({ id: c.id, name: c.shortName, bonus: c.cpBonus });
@@ -880,7 +1066,7 @@ export class WargameEngine {
     let rawGrossIp = 0;
     let cityCount = 0;
     let suppliedCount = 0;
-    for (const c of WG_CITIES) {
+    for (const c of this.getActiveCities()) {
       if (this.state.cityOwners[c.id] === faction) {
         cityCount++;
         rawGrossIp += this.getCityIpYield(c.id);
@@ -934,7 +1120,7 @@ export class WargameEngine {
 
     const registerTarget = (cityId, meta) => {
       const c = WG_CITY_BY_ID[cityId];
-      if (!c || c.neutral || cityId === fromId) return;
+      if (!c || c.neutral || cityId === fromId || !this.isCityActive(cityId)) return;
       const occupant = this.getUnitAtCity(cityId);
       const owner = this.state.cityOwners[cityId];
 
@@ -958,7 +1144,7 @@ export class WargameEngine {
     if (unit.type === 'fleet') {
       // 艦隊僅沿海上航道最多 2 格（第 1 格須為己方港城才可續航第 2 格）
       for (const e1 of adj) {
-        if (e1.type !== 'sea') continue;
+        if (e1.type !== 'sea' || !this.isCityActive(e1.to)) continue;
         const c1 = WG_CITY_BY_ID[e1.to];
         if (!c1 || c1.neutral || !c1.isPort) continue;
 
@@ -980,7 +1166,7 @@ export class WargameEngine {
 
         if (this.state.cityOwners[e1.to] === faction) {
           for (const e2 of (WG_ADJ[e1.to] || [])) {
-            if (e2.type !== 'sea' || e2.to === fromId) continue;
+            if (e2.type !== 'sea' || e2.to === fromId || !this.isCityActive(e2.to)) continue;
             const c2 = WG_CITY_BY_ID[e2.to];
             if (!c2 || c2.neutral || !c2.isPort) continue;
             registerTarget(e2.to, {
@@ -1022,11 +1208,11 @@ export class WargameEngine {
       // 裝甲列車：己方未斷橋鐵路上單回合連衝第 2 格（中繼城有友軍亦可借道）
       if (unit.type === 'train' && !this.isCitySabotaged(fromId)) {
         for (const e1 of adj) {
-          if (e1.type !== 'rail') continue;
+          if (e1.type !== 'rail' || !this.isCityActive(e1.to)) continue;
           if (this.state.cityOwners[e1.to] !== faction) continue;
           if (this.isCitySabotaged(e1.to)) continue;
           for (const e2 of (WG_ADJ[e1.to] || [])) {
-            if (e2.type !== 'rail' || e2.to === fromId) continue;
+            if (e2.type !== 'rail' || e2.to === fromId || !this.isCityActive(e2.to)) continue;
             if (this.isCitySabotaged(e2.to)) continue;
             registerTarget(e2.to, {
               via: 'rail',
@@ -1044,6 +1230,7 @@ export class WargameEngine {
         const airRangeKm = this.getUnitAirborneRangeKm(unit);
         const airTargets = getAirborneTargets(fromId, airRangeKm);
         for (const at of airTargets) {
+          if (!this.isCityActive(at.cityId)) continue;
           const isAdjLand = adj.some((e) => e.to === at.cityId && (e.type === 'land' || e.type === 'rail'));
           if (!isAdjLand) {
             registerTarget(at.cityId, {
@@ -1127,17 +1314,35 @@ export class WargameEngine {
         modifiers.push({ label: '艦隊破雷護航', value: '安全登陸', tone: 'good' });
       }
       const totalEmptyLoss = mineRiskLoss;
+      const winPctEmpty = totalEmptyLoss >= atk.strength ? 15 : 100;
       return {
+        actionKind: 'attack',
         isEmptyCity: true,
+        attacker: {
+          id: atk.id, name: atk.name, type: atk.type, faction: atk.faction,
+          strength: atk.strength, rank: atk.rank || 0, commanderId: atk.commanderId || null,
+          unsupplied: Boolean(atk.unsupplied), entrenched: Boolean(atk.entrenched)
+        },
+        defender: null,
+        city: {
+          id: city.id, name: city.shortName, terrain: city.terrain,
+          terrainLabel: terrain.label, isObjective: Boolean(city.isRepublicObjective)
+        },
         atkPower: Math.round(atkDef.attack * (atk.strength / 100) * (atk.unsupplied ? 0.6 : 1) * (1 + (WG_RANK_BONUS[atk.rank || 0] || 0))),
         defPower: 0,
         rawCombatAtkLoss: 0,
         estAtkLoss: totalEmptyLoss,
         estDefLoss: 0,
+        estAtkRemaining: Math.max(0, atk.strength - totalEmptyLoss),
+        estDefRemaining: 0,
+        willEliminateDefender: true,
+        willCaptureEstimate: totalEmptyLoss < atk.strength,
+        verdict: winPctEmpty >= 80 ? 'decisive' : 'risky',
+        verdictLabel: winPctEmpty >= 80 ? '直接進佔' : '水雷高危',
         ambushLoss,
         hawkeCounterLoss: 0,
         extraAtkFlatLoss: totalEmptyLoss,
-        winPct: totalEmptyLoss >= atk.strength ? 15 : 100,
+        winPct: winPctEmpty,
         isMineRisk: isMineActive && !hasFleetHelp,
         hasNavalSupport: isMineActive && hasFleetHelp,
         modifiers
@@ -1424,13 +1629,45 @@ export class WargameEngine {
       97
     );
 
+    const verdict = winPct >= 80 ? 'decisive'
+      : winPct >= 60 ? 'advantage'
+        : winPct >= 42 ? 'even'
+          : 'risky';
+    const verdictLabel = verdict === 'decisive' ? '必克奪城'
+      : verdict === 'advantage' ? '優勢強攻'
+        : verdict === 'even' ? '慘烈拉鋸'
+          : '高風險受挫';
+    const estAtkRemaining = Math.max(0, atk.strength - estAtkLoss);
+    const estDefRemaining = Math.max(0, def.strength - estDefLoss);
+
     return {
+      actionKind: 'attack',
       isEmptyCity: false,
+      attacker: {
+        id: atk.id, name: atk.name, type: atk.type, faction: atk.faction,
+        strength: atk.strength, rank: atk.rank || 0, commanderId: atk.commanderId || null,
+        unsupplied: Boolean(atk.unsupplied), entrenched: Boolean(atk.entrenched)
+      },
+      defender: {
+        id: def.id, name: def.name, type: def.type, faction: def.faction,
+        strength: def.strength, rank: def.rank || 0, commanderId: def.commanderId || null,
+        unsupplied: Boolean(def.unsupplied), entrenched: Boolean(def.entrenched)
+      },
+      city: {
+        id: city.id, name: city.shortName, terrain: city.terrain,
+        terrainLabel: terrain.label, isObjective: Boolean(city.isRepublicObjective)
+      },
       atkPower: Math.round(atkPower),
       defPower: Math.round(defPower),
       rawCombatAtkLoss,
       estAtkLoss,
       estDefLoss,
+      estAtkRemaining,
+      estDefRemaining,
+      willEliminateDefender: def.strength - estDefLoss <= 0,
+      willCaptureEstimate: def.strength - estDefLoss <= 10,
+      verdict,
+      verdictLabel,
       ambushLoss,
       hawkeCounterLoss,
       extraAtkFlatLoss,
@@ -1441,8 +1678,95 @@ export class WargameEngine {
     };
   }
 
+  /**
+   * 預估空降破襲（sabotage）或艦砲砲擊（bombard）之戰術效益與損耗
+   */
+  previewSpecialAction(unitId, actionType, targetCityId) {
+    const atk = this.getUnitById(unitId);
+    const city = WG_CITY_BY_ID[targetCityId];
+    if (!atk || !city || !this.isCityActive(targetCityId)) return null;
+    const def = this.getUnitAtCity(targetCityId);
+    const terrain = WG_TERRAIN_META[city.terrain] || WG_TERRAIN_META.plains;
+
+    if (actionType === 'sabotage') {
+      const isVictor = atk.commanderId === 'cmd_victor';
+      const turns = isVictor ? 3 : WG_SABOTAGE_TURNS;
+      const selfLoss = (def && def.faction !== atk.faction && !isVictor) ? 12 : 0;
+      const modifiers = [
+        { label: `切斷樞紐補給網`, value: `斷橋 ${turns} 回合`, tone: 'good' },
+        { label: '目標產能受創', value: 'IP 減半', tone: 'good' }
+      ];
+      if (isVictor) {
+        modifiers.push({ label: '🎖 維克多·蘭登', value: '延長 +1 回合且免反傷', tone: 'good' });
+      } else if (selfLoss > 0) {
+        modifiers.push({ label: '城內駐軍對空防禦', value: `預估損耗 -${selfLoss}`, tone: 'bad' });
+      } else {
+        modifiers.push({ label: '城內空防無阻', value: '無損破襲', tone: 'good' });
+      }
+      return {
+        actionKind: 'sabotage',
+        attacker: {
+          id: atk.id, name: atk.name, type: atk.type, faction: atk.faction,
+          strength: atk.strength, rank: atk.rank || 0, commanderId: atk.commanderId || null
+        },
+        defender: def ? {
+          id: def.id, name: def.name, type: def.type, faction: def.faction,
+          strength: def.strength, rank: def.rank || 0, commanderId: def.commanderId || null
+        } : null,
+        city: { id: city.id, name: city.shortName, terrain: city.terrain, terrainLabel: terrain.label },
+        turns,
+        estAtkLoss: selfLoss,
+        estAtkRemaining: Math.max(0, atk.strength - selfLoss),
+        estDefLoss: 0,
+        winPct: 100,
+        verdict: 'decisive',
+        verdictLabel: '斷橋破襲',
+        modifiers
+      };
+    }
+
+    if (actionType === 'bombard') {
+      const clearsMine = Boolean(city.minefield && this.isMinefieldActive(targetCityId));
+      const estDefLoss = def && def.faction !== atk.faction ? 21 : 0;
+      const modifiers = [];
+      if (clearsMine) {
+        modifiers.push({ label: '掃蕩帝都灣水雷陣', value: `清除 ${WG_MINE_CLEAR_TURNS} 回合`, tone: 'good' });
+      }
+      if (def && def.faction !== atk.faction) {
+        modifiers.push({ label: '跨海艦砲覆蓋打擊', value: '預估 -18～-24 戰力', tone: 'good' });
+        modifiers.push({ label: '安全射程砲擊', value: '我方零反傷', tone: 'good' });
+      } else {
+        modifiers.push({ label: '無敵方駐軍', value: clearsMine ? '僅掃雷開道' : '空城壓制', tone: 'warn' });
+      }
+      return {
+        actionKind: 'bombard',
+        attacker: {
+          id: atk.id, name: atk.name, type: atk.type, faction: atk.faction,
+          strength: atk.strength, rank: atk.rank || 0, commanderId: atk.commanderId || null
+        },
+        defender: def ? {
+          id: def.id, name: def.name, type: def.type, faction: def.faction,
+          strength: def.strength, rank: def.rank || 0, commanderId: def.commanderId || null
+        } : null,
+        city: { id: city.id, name: city.shortName, terrain: city.terrain, terrainLabel: terrain.label },
+        clearsMine,
+        estAtkLoss: 0,
+        estAtkRemaining: atk.strength,
+        estDefLoss,
+        estDefRemaining: def ? Math.max(0, def.strength - estDefLoss) : 0,
+        winPct: 100,
+        verdict: 'advantage',
+        verdictLabel: clearsMine ? '掃雷砲擊' : '艦砲覆蓋',
+        modifiers
+      };
+    }
+
+    return null;
+  }
+
   canRecruitAt(cityId, unitType, faction = this.state.activeFaction) {
     if (this.state.victory) return { ok: false, reason: '戰局已結束' };
+    if (!this.isCityActive(cityId)) return { ok: false, reason: '非本戰役活躍節點' };
     const uDef = WG_UNIT_TYPES[unitType];
     const city = WG_CITY_BY_ID[cityId];
     if (!uDef || !city) return { ok: false, reason: '無效的城池或兵種' };
@@ -1464,7 +1788,7 @@ export class WargameEngine {
   }
 
   getRecruitableCities(unitType, faction = this.state.activeFaction) {
-    return WG_CITIES.filter((c) => this.canRecruitAt(c.id, unitType, faction).ok).map((c) => c.id);
+    return this.getActiveCities().filter((c) => this.canRecruitAt(c.id, unitType, faction).ok).map((c) => c.id);
   }
 
   recruitUnit(cityId, unitType, faction = this.state.activeFaction) {
@@ -1987,14 +2311,15 @@ export class WargameEngine {
 
     if (power.targetType === 'instant') return [];
 
+    const activeCities = this.getActiveCities();
     if (power.targetType === 'enemy_city_adj') {
-      return WG_CITIES
+      return activeCities
         .filter((c) => isVis(c.id) && this.state.cityOwners[c.id] === enemy && this.getUnitAtCity(c.id) && this._hasAdjacentFriendlyPresence(c.id, faction))
         .map((c) => ({ cityId: c.id, label: c.shortName }));
     }
 
     if (power.targetType === 'enemy_fort_city') {
-      return WG_CITIES
+      return activeCities
         .filter((c) => {
           if (!isVis(c.id) || this.state.cityOwners[c.id] !== enemy || this.isCityFortBreached(c.id)) return false;
           const occ = this.getUnitAtCity(c.id);
@@ -2017,12 +2342,12 @@ export class WargameEngine {
 
     if (power.targetType === 'plateau_city') {
       return WG_PLATEAU_REINFORCE_CITIES
-        .filter((cid) => this.state.cityOwners[cid] === faction && !this.getUnitAtCity(cid))
+        .filter((cid) => this.isCityActive(cid) && this.state.cityOwners[cid] === faction && !this.getUnitAtCity(cid))
         .map((cid) => ({ cityId: cid, label: WG_CITY_BY_ID[cid]?.shortName || cid }));
     }
 
     if (power.targetType === 'friendly_city_no_ambush') {
-      return WG_CITIES
+      return activeCities
         .filter((c) => this.state.cityOwners[c.id] === faction && !this.getCityAmbush(c.id))
         .map((c) => ({ cityId: c.id, label: c.shortName }));
     }
@@ -2365,7 +2690,9 @@ export class WargameEngine {
       };
     });
 
-    const edges = WG_EDGES.map((e) => {
+    const edges = WG_EDGES
+      .filter((e) => this.isCityActive(e.a) && this.isCityActive(e.b))
+      .map((e) => {
       const oa = snap.cityOwners[e.a] || WG_CITY_BY_ID[e.a].initialOwner;
       const ob = snap.cityOwners[e.b] || WG_CITY_BY_ID[e.b].initialOwner;
       const sab = sabSet.has(e.a) || sabSet.has(e.b);
@@ -2431,18 +2758,23 @@ export class WargameEngine {
   _checkVictory() {
     if (this.state.victory) return this.state.victory;
 
+    const sc = this.getScenario();
+    const isGrand = sc.id === 'grand_campaign';
     const owners = this.state.cityOwners;
-    // 反白族聯軍勝利：攻下二納或殷東，或殲滅兩姑寺全軍
-    const lostCore = WG_REPUBLIC_CORE.some((cid) => owners[cid] === 'coalition');
+    const repCore = sc.republicCore || WG_REPUBLIC_CORE;
+    const repObj = sc.republicObjectives || WG_REPUBLIC_OBJECTIVES;
+
+    // 反白族聯軍勝利：攻下共和國核心城，或殲滅兩姑寺全軍
+    const lostCore = repCore.some((cid) => owners[cid] === 'coalition');
     const repUnits = this.getUnitsByFaction('republic').length;
     if (lostCore || repUnits === 0) {
       this.state.victory = {
         winner: 'coalition',
         tier: 'coalition_victory',
-        title: '反白族聯軍大勝',
+        title: isGrand ? '反白族聯軍大勝' : `戰役失利：${sc.title}`,
         summary: lostCore
-          ? '聯軍成功突破雙子星核心工業區，兩姑寺戰爭機器徹底崩潰。'
-          : '兩姑寺共和國野戰軍團全數覆滅，東大陸恢復均勢。',
+          ? '聯軍成功突破共和國核心防線，戰局宣告敗北。'
+          : '兩姑寺共和國野戰軍團全數覆滅，防線瓦解。',
         canExtend: false
       };
       this.addLog('coalition', `🏆 ${this.state.victory.title}！`, 'victory');
@@ -2450,42 +2782,74 @@ export class WargameEngine {
       return this.state.victory;
     }
 
-    // 兩姑寺勝利：延長賽終極征服 / 標準東大陸稱霸
-    const hasStandard = WG_REPUBLIC_OBJECTIVES.every((cid) => owners[cid] === 'republic');
-    const hasUltimate = WG_ULTIMATE_OBJECTIVES.every((cid) => owners[cid] === 'republic');
+    // 局部戰役回合上限判定
+    if (!isGrand && sc.turnLimit && this.state.turn > sc.turnLimit) {
+      this.state.victory = {
+        winner: 'coalition',
+        tier: 'turn_limit',
+        title: `回合到期：${sc.title}`,
+        summary: `已超過 ${sc.turnLimit} 回合限期，反白族聯軍成功拖住攻勢守住防線。`,
+        canExtend: false
+      };
+      this.addLog('coalition', `⏳ ${this.state.victory.title}`, 'victory');
+      this._recordSnapshot(this.state.victory.title);
+      return this.state.victory;
+    }
 
-    if (this.state.extendedMode) {
-      if (hasUltimate) {
+    // 兩姑寺勝利
+    if (isGrand) {
+      const hasStandard = WG_REPUBLIC_OBJECTIVES.every((cid) => owners[cid] === 'republic');
+      const hasUltimate = WG_ULTIMATE_OBJECTIVES.every((cid) => owners[cid] === 'republic');
+
+      if (this.state.extendedMode) {
+        if (hasUltimate) {
+          this.state.victory = {
+            winner: 'republic',
+            tier: 'ultimate',
+            title: '兩姑寺【終極征服】！',
+            summary: '奧斯維倫與薩拉托雙雙插上共和國戰旗，整片大陸盡歸統一霸權。',
+            canExtend: false
+          };
+          this.addLog('republic', `👑 ${this.state.victory.title}`, 'victory');
+          this._recordSnapshot(this.state.victory.title);
+        }
+      } else if (hasUltimate) {
         this.state.victory = {
           winner: 'republic',
           tier: 'ultimate',
           title: '兩姑寺【終極征服】！',
-          summary: '奧斯維倫與薩拉托雙雙插上共和國戰旗，整片大陸盡歸統一霸權。',
+          summary: '五大戰略目標與染柒帝都、農帕白石宮全數易手，史詩級霸業完成。',
           canExtend: false
         };
         this.addLog('republic', `👑 ${this.state.victory.title}`, 'victory');
         this._recordSnapshot(this.state.victory.title);
+      } else if (hasStandard) {
+        this.state.victory = {
+          winner: 'republic',
+          tier: 'standard',
+          title: '兩姑寺共和國大勝（東大陸稱霸）',
+          summary: '已成功奪取奧斯萊文、阿爾維亞、塞菲爾、索菲維亞與卡爾莫五大樞紐！可立即結算或開啟延長賽直搗帝都與薩拉托。',
+          canExtend: true
+        };
+        this.addLog('republic', `🏆 ${this.state.victory.title}`, 'victory');
+        this._recordSnapshot(this.state.victory.title);
       }
-    } else if (hasUltimate) {
-      this.state.victory = {
-        winner: 'republic',
-        tier: 'ultimate',
-        title: '兩姑寺【終極征服】！',
-        summary: '五大戰略目標與染柒帝都、農帕白石宮全數易手，史詩級霸業完成。',
-        canExtend: false
-      };
-      this.addLog('republic', `👑 ${this.state.victory.title}`, 'victory');
-      this._recordSnapshot(this.state.victory.title);
-    } else if (hasStandard) {
-      this.state.victory = {
-        winner: 'republic',
-        tier: 'standard',
-        title: '兩姑寺共和國大勝（東大陸稱霸）',
-        summary: '已成功奪取奧斯萊文、阿爾維亞、塞菲爾、索菲維亞與卡爾莫五大樞紐！可立即結算或開啟延長賽直搗帝都與薩拉托。',
-        canExtend: true
-      };
-      this.addLog('republic', `🏆 ${this.state.victory.title}`, 'victory');
-      this._recordSnapshot(this.state.victory.title);
+    } else {
+      const allObj = repObj.every((cid) => owners[cid] === 'republic');
+      const coaUnits = this.getUnitsByFaction('coalition').length;
+      if (allObj || coaUnits === 0) {
+        this.state.victory = {
+          winner: 'republic',
+          tier: sc.isTutorial ? 'tutorial_clear' : 'scenario_clear',
+          title: sc.isTutorial ? '🎓 教學戰役通關！' : `戰役勝利：${sc.title}`,
+          summary: sc.isTutorial
+            ? '🎓 教學戰役通關！您已掌握行軍、地形掘壕、斷補破襲與名將協同，現在可挑戰正史戰役線或全面戰役！'
+            : `兩姑寺共和國成功於第 ${this.state.turn} 回合達成【${sc.objectiveText}】，獲得本場戰役勝利！`,
+          canExtend: false
+        };
+        this.addLog('republic', `🏆 ${this.state.victory.title}`, 'victory');
+        this._recordSnapshot(this.state.victory.title);
+      }
     }
 
     return this.state.victory;
@@ -2500,15 +2864,23 @@ export class WargameEngine {
   }
 
   getObjectiveProgress() {
+    const sc = this.getScenario();
+    const isGrand = sc.id === 'grand_campaign';
     const owners = this.state.cityOwners;
-    const list = this.state.extendedMode ? WG_ULTIMATE_OBJECTIVES : WG_REPUBLIC_OBJECTIVES;
+    const list = isGrand
+      ? (this.state.extendedMode ? WG_ULTIMATE_OBJECTIVES : WG_REPUBLIC_OBJECTIVES)
+      : (sc.republicObjectives || WG_REPUBLIC_OBJECTIVES);
+    const repCore = sc.republicCore || WG_REPUBLIC_CORE;
     const held = list.filter((cid) => owners[cid] === 'republic');
     return {
       list,
       heldCount: held.length,
       total: list.length,
-      extended: this.state.extendedMode,
-      coreSafe: WG_REPUBLIC_CORE.every((cid) => owners[cid] === 'republic')
+      extended: isGrand && this.state.extendedMode,
+      coreSafe: repCore.every((cid) => owners[cid] === 'republic'),
+      turnLimit: sc.turnLimit || null,
+      scenarioId: sc.id,
+      scenarioTitle: sc.title
     };
   }
 
@@ -2519,6 +2891,7 @@ export class WargameEngine {
     if (this.state.victory) {
       return { ok: false, reason: '戰局已結束', victory: this.state.victory };
     }
+    this.clearUndoStack();
 
     const ending = this.state.activeFaction;
     // 結算剛剛結束回合陣營敵對城／己方城之斷橋與水雷倒數
@@ -2645,14 +3018,18 @@ export class WargameEngine {
   // ==================== 啟發式戰術 AI ====================
 
   _pickPriorityTargetCoords(faction) {
+    const sc = this.getScenario();
+    const isGrand = sc.id === 'grand_campaign';
+    const repObj = sc.republicObjectives || WG_REPUBLIC_OBJECTIVES;
+    const repCore = sc.republicCore || WG_REPUBLIC_CORE;
+    const coaCore = sc.coalitionCore || ['osviren', 'sarato'];
     if (faction === 'republic') {
-      const list = this.state.extendedMode ? WG_ULTIMATE_OBJECTIVES : WG_REPUBLIC_OBJECTIVES;
+      const list = (isGrand && this.state.extendedMode) ? WG_ULTIMATE_OBJECTIVES : repObj;
       const missing = list.filter((cid) => this.state.cityOwners[cid] !== 'republic');
-      return missing.length > 0 ? missing : WG_ULTIMATE_OBJECTIVES;
+      return missing.length > 0 ? missing : (isGrand ? WG_ULTIMATE_OBJECTIVES : coaCore);
     }
-    // 反白族聯軍優先奪回共和國前線失地與直逼雙子星
-    const urgent = WG_REPUBLIC_OBJECTIVES.filter((cid) => this.state.cityOwners[cid] === 'republic');
-    return urgent.length > 0 ? [...urgent, ...WG_REPUBLIC_CORE] : WG_REPUBLIC_CORE;
+    const urgent = repObj.filter((cid) => this.state.cityOwners[cid] === 'republic');
+    return urgent.length > 0 ? [...urgent, ...repCore] : repCore;
   }
 
   _minDistToCities(fromCityId, targetIds) {
@@ -2685,6 +3062,10 @@ export class WargameEngine {
   }
 
   _pickAiPowerAction(faction, priorityTargets) {
+    // 教學關前 2 回合 AI 不主動施放破壞性大招，確保新手順利熟悉機制
+    if (this.state.scenarioId === 'tut_whitewater' && faction === 'coalition' && this.state.turn <= 2) {
+      return null;
+    }
     const myCp = this.state.cp[faction] || 0;
     if (myCp < 25) return null;
 
@@ -2854,10 +3235,13 @@ export class WargameEngine {
   getNextAiAction(faction = this.state.activeFaction) {
     if (this.state.victory || faction !== this.state.activeFaction) return null;
 
+    const sc = this.getScenario();
     const myUnits = this.getUnitsByFaction(faction);
     const enemy = otherFaction(faction);
     const priorityTargets = this._pickPriorityTargetCoords(faction);
-    const coreCities = faction === 'republic' ? WG_REPUBLIC_CORE : ['osviren', 'sarato'];
+    const coreCities = (faction === 'republic' ? (sc.republicCore || WG_REPUBLIC_CORE) : (sc.coalitionCore || ['osviren', 'sarato']))
+      .filter((cid) => this.isCityActive(cid));
+    const maxUnitsCap = sc.isTutorial ? 3 : AI_MAX_UNITS;
     const myIp = this.state.ip[faction] || 0;
     const isLateWar = this.state.turn >= 8 && myIp >= 70;
     const infCount = myUnits.filter((u) => u.type === 'infantry').length;
@@ -3105,7 +3489,7 @@ export class WargameEngine {
 
     // 徵兵小函式（兩姑寺先徵兵固守戰果再移動；聯軍先移動再徵兵）
     const doRecruit = () => {
-      if (myUnits.length >= AI_MAX_UNITS || myIp < WG_UNIT_TYPES.infantry.cost) return null;
+      if (myUnits.length >= maxUnitsCap || myIp < WG_UNIT_TYPES.infantry.cost) return null;
       if (faction === 'republic') {
         for (const oid of WG_REPUBLIC_OBJECTIVES) {
           if (
@@ -3193,7 +3577,7 @@ export class WargameEngine {
         ) {
           score += 20;
         }
-        if (faction === 'republic' && (isCoreCity || isHub) && myIp >= 35 && myUnits.length < AI_MAX_UNITS && nextDist <= curDist + 60 && this.getCitySupplyState(mv.cityId, faction)) {
+        if (faction === 'republic' && (isCoreCity || isHub) && myIp >= 35 && myUnits.length < maxUnitsCap && nextDist <= curDist + 60 && this.getCitySupplyState(mv.cityId, faction)) {
           score += needSpace ? 45 : 24;
         }
         if (!this.getCitySupplyState(mv.cityId, faction) && !u.unsupplied) score -= 40;
@@ -3296,27 +3680,39 @@ export class WargameEngine {
     const sabotageSet = new Set(reach.sabotage.map((x) => x.cityId));
     const bombardSet = new Set(reach.bombard.map((x) => x.cityId));
 
-    const cities = WG_CITIES.map((c) => {
-      const owner = this.state.cityOwners[c.id];
-      const fogged = Boolean(this.state.fogOfWar && !visibleSet.has(c.id));
-      const sabotaged = this.isCitySabotaged(c.id);
-      const supplyType = this.getCitySupplyState(c.id, owner);
-      const ambush = this.getCityAmbush(c.id);
-      let highlight = null;
-      if (selectedCommanderId && commanderTargetSet.has(c.id)) highlight = 'commander';
-      else if (selectedEngineerId && engineerTargetSet.has(c.id)) highlight = 'engineer';
-      else if (selectedPowerId && powerTargetSet.has(c.id)) highlight = 'power';
-      else if (recruitType && recruitableSet.has(c.id)) highlight = 'recruit';
-      else if (actionMode === 'sabotage' && sabotageSet.has(c.id)) highlight = 'sabotage';
-      else if (actionMode === 'bombard' && bombardSet.has(c.id)) highlight = 'bombard';
-      else if (attackSet.has(c.id)) highlight = 'attack';
-      else if (moveSet.has(c.id)) highlight = 'move';
-      else if (selectedCityId === c.id) highlight = 'selected';
+    const sc = this.getScenario();
+    const scObjSet = new Set(sc.republicObjectives || WG_REPUBLIC_OBJECTIVES);
+    const scCoreSet = new Set(sc.republicCore || WG_REPUBLIC_CORE);
+    const scSup = sc.supplySources || WG_SUPPLY_SOURCES;
+    const scSupRoots = new Set([
+      ...(scSup.republic?.permanent || []),
+      ...(scSup.coalition?.permanent || [])
+    ]);
 
-      const occupant = fogged ? null : this.getUnitAtCity(c.id);
+    const cities = WG_CITIES.map((c) => {
+      const outOfScenario = !this.isCityActive(c.id);
+      const owner = this.state.cityOwners[c.id];
+      const fogged = !outOfScenario && Boolean(this.state.fogOfWar && !visibleSet.has(c.id));
+      const sabotaged = !outOfScenario && this.isCitySabotaged(c.id);
+      const supplyType = outOfScenario ? false : this.getCitySupplyState(c.id, owner);
+      const ambush = outOfScenario ? null : this.getCityAmbush(c.id);
+      let highlight = null;
+      if (!outOfScenario) {
+        if (selectedCommanderId && commanderTargetSet.has(c.id)) highlight = 'commander';
+        else if (selectedEngineerId && engineerTargetSet.has(c.id)) highlight = 'engineer';
+        else if (selectedPowerId && powerTargetSet.has(c.id)) highlight = 'power';
+        else if (recruitType && recruitableSet.has(c.id)) highlight = 'recruit';
+        else if (actionMode === 'sabotage' && sabotageSet.has(c.id)) highlight = 'sabotage';
+        else if (actionMode === 'bombard' && bombardSet.has(c.id)) highlight = 'bombard';
+        else if (attackSet.has(c.id)) highlight = 'attack';
+        else if (moveSet.has(c.id)) highlight = 'move';
+        else if (selectedCityId === c.id) highlight = 'selected';
+      }
+
+      const occupant = (outOfScenario || fogged) ? null : this.getUnitAtCity(c.id);
       const cmdDef = occupant?.commanderId ? WG_COMMANDERS[occupant.commanderId] : null;
       // v5.0 修復「明牌伏擊」：唯有 viewingFaction === ambush.faction 或上帝視角（'all'）時才顯示伏擊標記！
-      const showAmbush = Boolean(!fogged && ambush && ambush.turns > 0 && (viewing === 'all' || ambush.faction === viewing));
+      const showAmbush = Boolean(!outOfScenario && !fogged && ambush && ambush.turns > 0 && (viewing === 'all' || ambush.faction === viewing));
 
       return {
         id: c.id,
@@ -3324,6 +3720,7 @@ export class WargameEngine {
         badgeName: c.badgeName || c.shortName,
         outpostIcon: c.outpostIcon || null,
         isOutpost: Boolean(c.isOutpost),
+        outOfScenario,
         cpBonus: c.cpBonus || 0,
         resourceLabel: c.resourceLabel || null,
         coords: c.coords,
@@ -3332,9 +3729,11 @@ export class WargameEngine {
         isCapital: c.isCapital,
         isPort: c.isPort,
         terrain: c.terrain,
-        isObjective: this.state.extendedMode ? c.isUltimateObjective : c.isRepublicObjective,
-        isCore: Boolean(c.isRepublicCore),
-        isSupplySource: WG_SUPPLY_SOURCES.republic.permanent.includes(c.id) || WG_SUPPLY_SOURCES.coalition.permanent.includes(c.id),
+        isObjective: sc.id === 'grand_campaign'
+          ? (this.state.extendedMode ? c.isUltimateObjective : c.isRepublicObjective)
+          : scObjSet.has(c.id),
+        isCore: scCoreSet.has(c.id),
+        isSupplySource: scSupRoots.has(c.id),
         fogged,
         hasAirfield: Boolean(!fogged && this.hasAirfield(c.id)),
         sabotaged: Boolean(!fogged && sabotaged),
@@ -3368,7 +3767,9 @@ export class WargameEngine {
       };
     });
 
-    const edges = WG_EDGES.map((e) => {
+    const edges = WG_EDGES
+      .filter((e) => this.isCityActive(e.a) && this.isCityActive(e.b))
+      .map((e) => {
       const oa = this.state.cityOwners[e.a];
       const ob = this.state.cityOwners[e.b];
       const sab = this.isCitySabotaged(e.a) || this.isCitySabotaged(e.b);
@@ -3563,6 +3964,15 @@ export class WargameEngine {
       savedAt: Date.now(),
       seed: this.seed >>> 0,
       prngState: this.prngState >>> 0,
+      scenarioId: s.scenarioId || 'grand_campaign',
+      tutorial: s.tutorial ? {
+        active: Boolean(s.tutorial.active),
+        stepIndex: Math.max(0, Math.floor(Number(s.tutorial.stepIndex) || 0)),
+        completedIds: Array.isArray(s.tutorial.completedIds) ? [...s.tutorial.completedIds] : [],
+        movedOnce: Boolean(s.tutorial.movedOnce),
+        entrenchedOnce: Boolean(s.tutorial.entrenchedOnce),
+        skipped: Boolean(s.tutorial.skipped)
+      } : null,
       mode: s.mode,
       turn: s.turn,
       activeFaction: s.activeFaction,
@@ -3613,15 +4023,17 @@ export class WargameEngine {
     };
   }
 
-  loadSerializedState(raw) {
+  loadSerializedState(raw, options = {}) {
     try {
       const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (!payload || typeof payload !== 'object') {
         return { ok: false, reason: '存檔格式無效' };
       }
-      if (payload.version !== WARGAME_SAVE_VERSION) {
+      if (payload.version !== 53 && payload.version !== WARGAME_SAVE_VERSION) {
         return { ok: false, reason: `存檔版本不相容（需 v${WARGAME_SAVE_VERSION}）` };
       }
+      const scenarioId = WG_SCENARIO_BY_ID[payload.scenarioId] ? payload.scenarioId : 'grand_campaign';
+      const scenario = WG_SCENARIO_BY_ID[scenarioId];
       if (!WG_MODE_BY_ID[payload.mode]) {
         return { ok: false, reason: '無效的戰棋模式' };
       }
@@ -3833,7 +4245,22 @@ export class WargameEngine {
       // 全數驗證通過後才套用至引擎狀態
       this.seed = Number.isFinite(payload.seed) ? (payload.seed >>> 0) : this.seed;
       this.prngState = Number.isFinite(payload.prngState) ? (payload.prngState >>> 0) : this.seed;
+      if (!options?.preserveUndoStack) {
+        this.undoStack = [];
+      }
+      const tutorial = payload.tutorial && typeof payload.tutorial === 'object'
+        ? {
+            active: Boolean(payload.tutorial.active),
+            stepIndex: Math.max(0, Math.floor(Number(payload.tutorial.stepIndex) || 0)),
+            completedIds: Array.isArray(payload.tutorial.completedIds) ? payload.tutorial.completedIds.filter((x) => typeof x === 'string') : [],
+            movedOnce: Boolean(payload.tutorial.movedOnce),
+            entrenchedOnce: Boolean(payload.tutorial.entrenchedOnce),
+            skipped: Boolean(payload.tutorial.skipped)
+          }
+        : (scenario.isTutorial ? { active: true, stepIndex: 0, completedIds: [], movedOnce: false, entrenchedOnce: false, skipped: false } : null);
       this.state = {
+        scenarioId,
+        tutorial,
         mode: payload.mode,
         fogOfWar: payload.mode === 'ai_spectator' ? false : Boolean(payload.fogOfWar),
         turn: Math.max(1, Math.floor(payload.turn)),

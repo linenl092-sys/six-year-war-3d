@@ -381,8 +381,90 @@ function chooseGeneralEventOption(card, s, doc) {
       return 'upgrade_shaft_safety';
 
     default:
-      return card.choices[0]?.id;
+      return scoreDynamicEventChoices(card, s, doc);
   }
+}
+
+/**
+ * 通用沙盒選項評分器：對所有 48 張新增條件分支／人物事件卡安全試算 choice.apply，
+ * 依當前危機指標與執政流派偏好選出最合理的決策選項，確保 0 例外與風格差異。
+ */
+function scoreDynamicEventChoices(card, s, doc) {
+  const choices = Array.isArray(card?.choices) ? card.choices : [];
+  if (choices.length === 0) return null;
+  if (choices.length === 1) return choices[0].id;
+
+  const docToFaction = {
+    doc_technocrat: 'technocrat',
+    doc_youth: 'youth',
+    doc_military: 'military',
+    doc_chamber: 'chamber'
+  };
+  const myFac = docToFaction[doc] || 'technocrat';
+  const oilUrgent = s.oil < 28 ? 2.4 : s.oil < 45 ? 1.4 : 0.7;
+  const grainUrgent = s.grain < 28 ? 2.5 : s.grain < 45 ? 1.4 : 0.7;
+  const ammoUrgent = s.ammo < 28 ? 2.1 : s.ammo < 45 ? 1.3 : 0.8;
+  const stabUrgent = s.stability < 36 ? 3.2 : s.stability < 52 ? 1.7 : 0.9;
+  const magicUrgent = s.magicThreat >= 55 ? 2.8 : s.magicThreat >= 35 ? 1.6 : 0.9;
+
+  let bestId = choices[0].id;
+  let bestScore = -Infinity;
+
+  for (const ch of choices) {
+    const simTheaters = {};
+    for (const [tid, th] of Object.entries(s.theaters || {})) {
+      simTheaters[tid] = { ...th };
+    }
+    const sim = {
+      oil: s.oil,
+      grain: s.grain,
+      ammo: s.ammo,
+      stability: s.stability,
+      magicThreat: s.magicThreat,
+      magicThreatRevealed: s.magicThreatRevealed,
+      troops: s.troops,
+      inflation: s.inflation,
+      totalDead: s.totalDead,
+      republicDead: s.republicDead,
+      flags: { ...(s.flags || {}) },
+      theaters: simTheaters
+    };
+    try {
+      if (typeof ch.apply === 'function') ch.apply(sim);
+    } catch {
+      // 試算例外時維持原數值
+    }
+
+    let score = 0;
+    score += (sim.oil - s.oil) * oilUrgent;
+    score += (sim.grain - s.grain) * grainUrgent;
+    score += (sim.ammo - s.ammo) * ammoUrgent;
+    score += (sim.stability - s.stability) * stabUrgent;
+    score += (s.magicThreat - sim.magicThreat) * magicUrgent;
+    score += (sim.troops - s.troops) * 0.6;
+    if (s.inflation > 0) {
+      score += ((s.inflation - sim.inflation) / s.inflation) * 35;
+    }
+    score -= (sim.totalDead - s.totalDead) * 0.05;
+
+    // 戰區削防獎勵
+    for (const [tid, th] of Object.entries(sim.theaters)) {
+      const prev = s.theaters?.[tid]?.softened || 0;
+      if ((th.softened || 0) > prev) {
+        score += (th.softened - prev) * 0.7;
+      }
+    }
+
+    // 執政流派信任加成
+    if (ch.factionTrust && Number.isFinite(ch.factionTrust[myFac])) {
+      score += ch.factionTrust[myFac] * 1.4;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = ch.id;
+    }
+  }
+  return bestId;
 }
 
 function isDealSafeToSpend(deal, s, strikeThresh, isTrucePush) {

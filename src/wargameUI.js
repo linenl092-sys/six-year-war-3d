@@ -20,6 +20,8 @@ import {
 } from './wargameData.js';
 import { MODE_GUIDES } from './guideData.js';
 import { getPortraitUrl, getWargameBannerUrl } from './assetsManifest.js';
+import { WG_SCENARIOS, WG_SCENARIO_BY_ID } from './wargameScenarios.js';
+import { formatSaveTimestamp, isDesktopSaveAvailable } from './saveManager.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -50,10 +52,13 @@ export class WargameUI {
           <div class="wg-tb-dynamic"></div>
           <div class="wg-tb-actions wg-tb-toggles"></div>
         </header>
+        <div id="wg-tutorial-banner" class="panel wg-tutorial-banner hidden" role="region" aria-label="互動教學任務"></div>
         <aside id="wg-info-card" class="panel wg-info-card" aria-label="城市與棋子情報卡"></aside>
+        <aside id="wg-combat-preview" class="panel wg-combat-preview hidden" aria-label="攻防推演預估面板"></aside>
         <footer id="wg-dock" class="panel wg-dock" aria-label="部隊操作與指令塢"></footer>
         <div id="wg-float-layer" class="wg-float-layer" aria-hidden="true"></div>
         <div id="wg-setup-layer" class="wg-modal-layer hidden" role="dialog" aria-label="選擇戰棋開局"></div>
+        <div id="wg-saves-layer" class="wg-modal-layer hidden" role="dialog" aria-modal="true" aria-label="多槽存讀檔管理"></div>
         <div id="wg-victory-layer" class="wg-modal-layer hidden" role="dialog" aria-label="戰棋勝負結算"></div>
         <div id="wg-guide-layer" class="guide-modal-layer wg-guide-layer hidden" role="dialog" aria-modal="true" aria-label="東大陸輕戰棋新手指引"></div>
         <div id="wg-toast" class="wg-toast hidden" role="status"></div>
@@ -64,10 +69,13 @@ export class WargameUI {
         topbar: this.root.querySelector('#wg-topbar'),
         tbDynamic: this.root.querySelector('#wg-topbar .wg-tb-dynamic'),
         tbActions: this.root.querySelector('#wg-topbar .wg-tb-actions'),
+        tutorialBanner: this.root.querySelector('#wg-tutorial-banner'),
         infoCard: this.root.querySelector('#wg-info-card'),
+        combatPreview: this.root.querySelector('#wg-combat-preview'),
         dock: this.root.querySelector('#wg-dock'),
         floatLayer: this.root.querySelector('#wg-float-layer'),
         setupLayer: this.root.querySelector('#wg-setup-layer'),
+        savesLayer: this.root.querySelector('#wg-saves-layer'),
         victoryLayer: this.root.querySelector('#wg-victory-layer'),
         guideLayer: this.root.querySelector('#wg-guide-layer'),
         toast: this.root.querySelector('#wg-toast')
@@ -119,6 +127,10 @@ export class WargameUI {
         this.handlers.onCloseGuide?.();
         return;
       }
+      if (e.target === this.el?.savesLayer) {
+        this.handlers.onCloseSaves?.();
+        return;
+      }
       const btn = e.target.closest('button');
       if (!btn || btn.disabled) return;
       const act = btn.dataset.wgAct;
@@ -126,8 +138,24 @@ export class WargameUI {
       if (!act || WG_FAST_ACTS.has(act)) return;
 
       if (act === 'start-mode') this.handlers.onStartMode?.(id);
+      else if (act === 'pick-scenario') this.handlers.onPickScenario?.(id);
+      else if (act === 'start-scenario') this.handlers.onStartScenario?.(id);
       else if (act === 'open-setup') this.handlers.onOpenSetup?.();
       else if (act === 'close-setup') this.handlers.onCloseSetup?.();
+      else if (act === 'open-saves') this.handlers.onOpenSaves?.();
+      else if (act === 'close-saves') this.handlers.onCloseSaves?.();
+      else if (act === 'save-slot') {
+        const input = this.el?.savesLayer?.querySelector(`input[data-wg-slot-label="${id}"]`);
+        this.handlers.onSaveSlot?.(id, input ? input.value : '');
+      }
+      else if (act === 'load-slot') this.handlers.onLoadSlot?.(id);
+      else if (act === 'delete-slot') this.handlers.onDeleteSlot?.(id);
+      else if (act === 'undo') this.handlers.onUndo?.();
+      else if (act === 'toggle-confirm-mode') this.handlers.onToggleConfirmMode?.();
+      else if (act === 'confirm-locked-action') this.handlers.onConfirmLockedAction?.();
+      else if (act === 'cancel-locked-action') this.handlers.onCancelLockedAction?.();
+      else if (act === 'focus-tutorial-city') this.handlers.onFocusCity?.(id);
+      else if (act === 'skip-tutorial') this.handlers.onSkipTutorial?.();
       else if (act === 'open-guide') this.handlers.onOpenGuide?.();
       else if (act === 'close-guide') this.handlers.onCloseGuide?.();
       else if (act === 'guide-tab') {
@@ -193,6 +221,9 @@ export class WargameUI {
     if (this.el?.toast) this.el.toast.classList.add('hidden');
     if (this.el?.replayBar) this.el.replayBar.classList.add('hidden');
     if (this.el?.guideLayer) this.el.guideLayer.classList.add('hidden');
+    if (this.el?.tutorialBanner) this.el.tutorialBanner.classList.add('hidden');
+    if (this.el?.combatPreview) this.el.combatPreview.classList.add('hidden');
+    if (this.el?.savesLayer) this.el.savesLayer.classList.add('hidden');
   }
 
   showToast(msg) {
@@ -497,13 +528,171 @@ export class WargameUI {
     this._renderReplayBar(uiState);
     if (!isReplaying) {
       this._renderTopbar(engine, uiState);
+      this._renderTutorialBanner(engine, uiState);
       this._renderInfoCard(engine, uiState);
       this._renderDock(engine, uiState);
+      this.updateCombatPreview(uiState.combatPreview || null, Boolean(uiState.combatPreviewLocked));
+    } else {
+      if (this.el?.tutorialBanner) this.el.tutorialBanner.classList.add('hidden');
+      if (this.el?.combatPreview) this.el.combatPreview.classList.add('hidden');
     }
     this._renderSetupModal(engine, uiState);
+    this._renderSavesModal(uiState);
     this._renderVictoryModal(engine, uiState);
     this._renderGuideModal(uiState);
     this.syncLayoutMetrics();
+  }
+
+  _renderTutorialBanner(engine, uiState) {
+    const el = this.el?.tutorialBanner;
+    if (!el) return;
+    const tut = engine?.getTutorialState?.();
+    if (!tut || !tut.active || engine.state.victory || uiState.showSetup) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    const step = tut.currentStep;
+    const dotsHtml = Array.from({ length: tut.totalSteps }, (_, idx) => {
+      const done = idx < tut.stepIndex;
+      const cur = idx === tut.stepIndex;
+      return `<span class="wg-tut-dot ${done ? 'done' : cur ? 'current' : ''}" title="步驟 ${idx + 1}">${done ? '✓' : idx + 1}</span>`;
+    }).join('');
+    el.classList.remove('hidden');
+    el.innerHTML = `
+      <div class="wg-tut-head">
+        <span class="wg-tut-badge">🎓 互動教學</span>
+        <div class="wg-tut-dots">${dotsHtml}</div>
+        <span class="wg-tut-step-title">${step ? `步驟 ${step.stepNum}/${tut.totalSteps}：${esc(step.title)}` : '全數教學步驟已完成！請奪取最後目標！'}</span>
+        <div class="wg-tut-actions">
+          ${step?.hintCityId ? `<button type="button" class="wg-mini-btn" data-wg-act="focus-tutorial-city" data-wg-id="${esc(step.hintCityId)}">🎯 定位目標</button>` : ''}
+          <button type="button" class="wg-mini-btn" data-wg-act="skip-tutorial">跳過教學</button>
+        </div>
+      </div>
+      ${step ? `<div class="wg-tut-body"><strong>${esc(step.objective)}</strong><span class="wg-tut-tip">提示：${esc(step.tip)}</span></div>` : ''}
+    `;
+  }
+
+  updateCombatPreview(prev, locked = false) {
+    const el = this.el?.combatPreview;
+    if (!el) return;
+    if (!prev) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    const kind = prev.actionKind || 'attack';
+    const verdict = prev.verdict || 'even';
+    const verdictLabel = prev.verdictLabel || '推演中';
+    const atkDef = WG_UNIT_TYPES[prev.attacker?.type] || {};
+    const atkPortrait = prev.attacker?.commanderId ? getPortraitUrl(prev.attacker.commanderId) : null;
+    const defDef = prev.defender ? (WG_UNIT_TYPES[prev.defender.type] || {}) : null;
+    const defPortrait = prev.defender?.commanderId ? getPortraitUrl(prev.defender.commanderId) : null;
+    const atkRemainPct = Math.max(0, Math.min(100, prev.estAtkRemaining ?? prev.attacker?.strength ?? 0));
+    const atkCurPct = Math.max(0, Math.min(100, prev.attacker?.strength ?? 0));
+    const defRemainPct = Math.max(0, Math.min(100, prev.estDefRemaining ?? 0));
+    const defCurPct = Math.max(0, Math.min(100, prev.defender?.strength ?? 0));
+
+    const modsHtml = (prev.modifiers || []).map((m) => `
+      <div class="wg-cp-mod tone-${esc(m.tone || 'neutral')}">
+        <span>${esc(m.label)}</span>
+        <strong>${esc(m.value)}</strong>
+      </div>
+    `).join('');
+
+    const titlePrefix = kind === 'sabotage' ? '💣 空降破襲預估' : kind === 'bombard' ? '💥 艦砲砲擊預估' : '⚔ 攻防推演預估';
+    const confirmLabel = kind === 'sabotage' ? '💣 確認空降破襲' : kind === 'bombard' ? '💥 確認艦砲砲擊' : '⚔ 確認發動攻勢';
+
+    el.classList.remove('hidden');
+    el.className = `panel wg-combat-preview verdict-${esc(verdict)}${locked ? ' is-locked' : ''}`;
+    el.innerHTML = `
+      <div class="wg-cp-head">
+        <div class="wg-cp-title">${titlePrefix}：${esc(prev.city?.name || '')}</div>
+        <span class="wg-cp-verdict verdict-${esc(verdict)}">${esc(verdictLabel)}</span>
+      </div>
+      <div class="wg-cp-odds mono">
+        ${kind === 'attack'
+          ? `<span>勝率 <strong>${prev.winPct}%</strong></span><span>戰力 ${prev.atkPower} vs ${prev.defPower}</span>${prev.willCaptureEstimate ? '<span class="wg-cp-cap">可望奪城</span>' : ''}`
+          : kind === 'sabotage'
+            ? `<span>斷橋 <strong>${prev.turns} 回合</strong></span><span>切斷敵軍補給</span>`
+            : `<span>安全射程</span><span>${prev.clearsMine ? '清除水雷 2T' : '壓制守軍'}</span>`}
+      </div>
+      <div class="wg-cp-versus">
+        <div class="wg-cp-side atk">
+          <div class="wg-cp-unit-row">
+            ${atkPortrait ? `<img class="wg-cp-portrait" src="${esc(atkPortrait)}" alt="" />` : `<span class="wg-cp-ico">${esc(atkDef.icon || '▲')}</span>`}
+            <div class="wg-cp-unit-meta">
+              <div class="wg-cp-unit-name">${esc(prev.attacker?.name || '我方')}</div>
+              <div class="wg-cp-hp mono">${prev.attacker?.strength ?? 0} → <strong>${prev.estAtkRemaining ?? 0}</strong> <span class="loss">${(prev.estAtkLoss || 0) > 0 ? `(-${prev.estAtkLoss})` : '(無損)'}</span></div>
+            </div>
+          </div>
+          <div class="wg-cp-bar"><i class="cur" style="width:${atkCurPct}%"></i><i class="rem atk" style="width:${atkRemainPct}%"></i></div>
+        </div>
+        <div class="wg-cp-side def">
+          <div class="wg-cp-unit-row">
+            ${prev.defender
+              ? `${defPortrait ? `<img class="wg-cp-portrait" src="${esc(defPortrait)}" alt="" />` : `<span class="wg-cp-ico">${esc(defDef?.icon || '▲')}</span>`}`
+              : `<span class="wg-cp-ico">🏳</span>`}
+            <div class="wg-cp-unit-meta">
+              <div class="wg-cp-unit-name">${prev.defender ? esc(prev.defender.name) : '無駐軍（空城）'}</div>
+              <div class="wg-cp-hp mono">${prev.defender ? `${prev.defender.strength} → <strong>${prev.estDefRemaining ?? 0}</strong> <span class="loss">${(prev.estDefLoss || 0) > 0 ? `(-${prev.estDefLoss})` : '(不變)'}</span>` : '—'}</div>
+            </div>
+          </div>
+          <div class="wg-cp-bar">${prev.defender ? `<i class="cur" style="width:${defCurPct}%"></i><i class="rem def" style="width:${defRemainPct}%"></i>` : ''}</div>
+        </div>
+      </div>
+      ${modsHtml ? `<div class="wg-cp-mods">${modsHtml}</div>` : ''}
+      ${locked ? `
+        <div class="wg-cp-actions">
+          <button type="button" class="wg-endturn-btn wg-cp-confirm" data-wg-act="confirm-locked-action">${confirmLabel}</button>
+          <button type="button" class="wg-mini-btn" data-wg-act="cancel-locked-action">取消</button>
+        </div>
+      ` : '<div class="wg-cp-foot-hint">右方為預估戰損；實際數值仍含戰術浮動與隱蔽伏擊。</div>'}
+    `;
+  }
+
+  _renderSavesModal(uiState = {}) {
+    const layer = this.el?.savesLayer;
+    if (!layer) return;
+    if (!uiState.savesOpen) {
+      layer.classList.add('hidden');
+      layer.innerHTML = '';
+      return;
+    }
+    const slots = uiState.saveSlots || [];
+    const canSave = Boolean(uiState.hasStarted && !uiState.victory);
+    const desktopBadge = isDesktopSaveAvailable() ? '<span class="save-desk-badge">🖥 本機磁碟同步</span>' : '<span class="save-desk-badge web">🌐 瀏覽器存檔</span>';
+    const rowsHtml = slots.map((slot) => `
+      <div class="save-slot-row ${slot.exists ? 'filled' : 'empty'}">
+        <div class="save-slot-head">
+          <span class="save-slot-tag">${slot.isAuto ? 'AUTO' : esc(slot.defaultName)}</span>
+          ${slot.isAuto
+            ? `<strong class="save-slot-name">${esc(slot.label)}</strong>`
+            : `<input type="text" class="save-slot-input" data-wg-slot-label="${esc(slot.slotId)}" value="${esc(slot.label)}" maxlength="28" placeholder="${esc(slot.defaultName)}" />`}
+          <span class="save-slot-time mono">${slot.exists ? esc(formatSaveTimestamp(slot.savedAt)) : '空槽位'}</span>
+        </div>
+        <div class="save-slot-meta">${slot.exists ? esc(slot.summary || '進行中戰局') : '尚無存檔資料'}</div>
+        <div class="save-slot-actions">
+          ${!slot.isAuto ? `<button type="button" class="ctrl-btn small" data-wg-act="save-slot" data-wg-id="${esc(slot.slotId)}" ${!canSave ? 'disabled title="請先開局再手動存檔"' : ''}>💾 儲存</button>` : ''}
+          <button type="button" class="wg-mini-btn ${slot.exists ? 'active' : ''}" data-wg-act="load-slot" data-wg-id="${esc(slot.slotId)}" ${!slot.exists ? 'disabled' : ''}>▶ 讀取</button>
+          <button type="button" class="ctrl-btn small" data-wg-act="delete-slot" data-wg-id="${esc(slot.slotId)}" ${!slot.exists ? 'disabled' : ''}>刪除</button>
+        </div>
+      </div>
+    `).join('');
+
+    layer.classList.remove('hidden');
+    layer.innerHTML = `
+      <section class="panel save-slots-modal">
+        <header class="save-modal-head">
+          <div>
+            <div class="wg-tb-kicker mono">WARGAME SAVE MANAGER · v7.5 ${desktopBadge}</div>
+            <h2 class="wg-sm-title">戰棋多槽存／讀檔管理</h2>
+          </div>
+          <button type="button" class="ctrl-btn small" data-wg-act="close-saves">關閉 ✕</button>
+        </header>
+        <div class="save-slots-list">${rowsHtml}</div>
+      </section>
+    `;
   }
 
   _renderReplayBar(uiState) {
@@ -547,10 +736,11 @@ export class WargameUI {
     const actionsMode = (isSpectator && !st.victory) ? 'spectator' : (isAi && !st.victory ? 'ai' : 'human');
 
     if (this.el.tbDynamic) {
+      const turnText = obj.turnLimit ? `第 ${st.turn} / ${obj.turnLimit} 回合` : `第 ${st.turn} 回合`;
       this.el.tbDynamic.innerHTML = `
         <div class="wg-tb-turn">
-          <span class="wg-tb-kicker mono">EAST CONTINENT WARGAME · v5.5${isSpectator ? ' · 👁 上帝視角' : (st.fogOfWar ? ' · 🌫 迷霧' : '')}</span>
-          <div class="wg-tb-title">第 ${st.turn} 回合 · <span style="color:${esc(fac.accent)}">${esc(fac.shortName)}</span>${statusTagHtml}</div>
+          <span class="wg-tb-kicker mono">${esc(obj.scenarioTitle || 'EAST CONTINENT WARGAME')} · v7.5${isSpectator ? ' · 👁 上帝視角' : (st.fogOfWar ? ' · 🌫 迷霧' : '')}</span>
+          <div class="wg-tb-title">${turnText} · <span style="color:${esc(fac.accent)}">${esc(fac.shortName)}</span>${statusTagHtml}</div>
         </div>
         <div class="wg-season-badge season-${esc(season.id)}" title="${esc(season.name)}：${esc(season.desc)}" style="--season-col:${esc(season.color)}">
           <span class="wg-sb-icon">${esc(season.icon)}</span>
@@ -596,12 +786,29 @@ export class WargameUI {
           : (actionsMode === 'ai' ? '<button type="button" class="wg-ff-btn" data-wg-act="fast-forward-ai" title="立即瞬間結算完畢當前 AI 回合">⏭ 快進結算</button>' : '');
         this.el.tbActions.innerHTML = `
           ${specControlsHtml}
+          <button type="button" class="wg-mini-btn wg-undo-btn" data-wg-act="undo" title="悔棋：退回本回合上一步操作 (Ctrl+Z)" disabled>↩ 悔棋</button>
+          <button type="button" class="wg-mini-btn" data-wg-act="toggle-confirm-mode" title="開啟後點擊敵目標先鎖定預估面板，再確認開火">確認開火 關</button>
+          <button type="button" class="wg-mini-btn" data-wg-act="open-saves" title="開啟多槽存／讀檔視窗">💾 存檔</button>
           <button type="button" class="wg-mini-btn" data-wg-act="toggle-popdots" title="切換 3D 紫點人口層">紫點 關</button>
           <button type="button" class="wg-mini-btn" data-wg-act="toggle-sfx" title="切換合成音效">音效 開</button>
           <button type="button" class="wg-mini-btn wg-guide-btn" data-wg-act="open-guide" title="開啟輕戰棋新手指引 (H)">？指引</button>
-          <button type="button" class="wg-mini-btn" data-wg-act="open-setup" title="切換開局陣營或重新開始">切換開局</button>
+          <button type="button" class="wg-mini-btn" data-wg-act="open-setup" title="切換戰役關卡或重新開始">切換戰役</button>
         `;
         this._tbActionsMode = actionsMode;
+      }
+
+      const undoBtn = this.el.tbActions.querySelector('[data-wg-act="undo"]');
+      if (undoBtn) {
+        const cnt = engine.getUndoCount?.() || 0;
+        const can = Boolean(engine.canUndo?.() && actionsMode === 'human');
+        undoBtn.disabled = !can;
+        undoBtn.textContent = cnt > 0 ? `↩ 悔棋 (${cnt})` : '↩ 悔棋';
+      }
+      const confirmBtn = this.el.tbActions.querySelector('[data-wg-act="toggle-confirm-mode"]');
+      if (confirmBtn) {
+        const on = Boolean(uiState.confirmAttackMode);
+        confirmBtn.classList.toggle('active', on);
+        confirmBtn.textContent = on ? '確認開火 開' : '確認開火 關';
       }
 
       if (actionsMode === 'spectator') {
@@ -957,15 +1164,38 @@ export class WargameUI {
       return;
     }
 
-    const cards = WG_MODES.map((m) => `
-      <button type="button" class="wg-mode-card" style="--card-accent:${esc(m.accent)}" data-wg-act="start-mode" data-wg-id="${esc(m.id)}">
+    const selectedScId = WG_SCENARIO_BY_ID[uiState.selectedScenarioId] ? uiState.selectedScenarioId : 'tut_whitewater';
+    const selectedSc = WG_SCENARIO_BY_ID[selectedScId];
+    const progress = uiState.campaignProgress || {};
+
+    const scCards = WG_SCENARIOS.map((sc) => {
+      const active = sc.id === selectedScId;
+      const cleared = Boolean(progress[sc.id]?.cleared);
+      const stars = '★'.repeat(sc.difficulty) + '☆'.repeat(5 - sc.difficulty);
+      const cityCount = sc.activeCityIds ? sc.activeCityIds.length : 35;
+      return `
+        <button type="button" class="wg-sc-card ${active ? 'active' : ''} ${sc.isTutorial ? 'is-tutorial' : ''} ${cleared ? 'cleared' : ''}" data-wg-act="pick-scenario" data-wg-id="${esc(sc.id)}">
+          <div class="wg-sc-top">
+            <span class="wg-sc-badge">${esc(sc.badge)}</span>
+            <span class="wg-sc-stars">${stars}</span>
+          </div>
+          <div class="wg-sc-title">${esc(sc.title)}</div>
+          <div class="wg-sc-meta mono">${cityCount} 節點 · ${sc.turnLimit ? `限 ${sc.turnLimit} 回合` : '無回合限制'}${cleared ? ` · <strong style="color:#4ade80">✓ 通關</strong>` : ''}</div>
+        </button>
+      `;
+    }).join('');
+
+    const allowedModes = Array.isArray(selectedSc.allowedModes) ? selectedSc.allowedModes : ['republic_vs_ai'];
+    const cards = WG_MODES
+      .filter((m) => allowedModes.includes(m.id))
+      .map((m) => `
+      <button type="button" class="wg-mode-card compact" style="--card-accent:${esc(m.accent)}" data-wg-act="start-mode" data-wg-id="${esc(m.id)}">
         <div class="wg-mc-top">
           <span class="wg-mc-tag">${esc(m.tag)}</span>
           <span class="wg-mc-sub">${esc(m.subtitle)}</span>
         </div>
         <div class="wg-mc-title">${esc(m.title)}</div>
-        <div class="wg-mc-desc">${esc(m.desc)}</div>
-        <div class="wg-mc-cta">${m.id === 'ai_spectator' ? '開始觀戰 ▸' : '立即開打 ▸'}</div>
+        <div class="wg-mc-cta">${m.id === 'ai_spectator' ? '開始觀戰 ▸' : '立即開戰 ▸'}</div>
       </button>
     `).join('');
 
@@ -974,7 +1204,7 @@ export class WargameUI {
       ? `
         <div class="wg-resume-banner">
           <button type="button" class="wg-resume-main" data-wg-act="resume-save">
-            ▶ 繼續上次戰局（第 ${save.turn} 回合 · ${esc(save.seasonIcon)}${esc(save.seasonName)} · ${esc(save.modeTitle)}${save.fogOfWar ? ' · 迷霧' : ''} · 輪到 ${esc(save.activeFactionName)}）
+            ▶ 繼續上次戰局：${esc(save.scenarioTitle || '')}（第 ${save.turn} 回合 · ${esc(save.seasonIcon)}${esc(save.seasonName)} · 輪到 ${esc(save.activeFactionName)}）
           </button>
           <button type="button" class="wg-resume-clear" data-wg-act="clear-save" title="移除瀏覽器中暫存的進行中戰局">清除存檔</button>
         </div>
@@ -983,25 +1213,37 @@ export class WargameUI {
 
     this.el.setupLayer.classList.remove('hidden');
     this.el.setupLayer.innerHTML = `
-      <div class="panel wg-setup-modal">
+      <div class="panel wg-setup-modal wg-campaign-modal">
         <div class="art-banner art-banner-setup">
           <img src="${esc(getWargameBannerUrl('setup'))}" alt="東大陸輕戰棋戰役主視覺" />
           <div class="art-banner-shade"></div>
           <div class="art-banner-meta">
             <div>
-              <div class="wg-tb-kicker mono">EAST CONTINENT LIGHT WARGAME · v7.0 ASSET EDITION</div>
-              <h2 class="wg-sm-title">《東大陸輕戰棋》開局選擇</h2>
+              <div class="wg-tb-kicker mono">EAST CONTINENT WARGAME · v7.5 CAMPAIGN EDITION</div>
+              <h2 class="wg-sm-title">《東大陸輕戰棋》戰役線選擇</h2>
             </div>
-            ${uiState.hasStarted ? '<button type="button" class="ctrl-btn small" data-wg-act="close-setup">繼續當前局</button>' : ''}
+            <div class="wg-sm-head-btns">
+              <button type="button" class="ctrl-btn small" data-wg-act="open-saves">💾 存／讀檔</button>
+              ${uiState.hasStarted ? '<button type="button" class="ctrl-btn small" data-wg-act="close-setup">繼續當前局</button>' : ''}
+            </div>
           </div>
         </div>
-        <p class="wg-sm-sub">35 戰略節點（26 主城 × 9 野戰資源據點）× 8 位名將指揮官 × 非對稱精銳平衡 × 自動存讀檔。維倫丹預設武裝中立。</p>
-        <label class="wg-fow-toggle">
-          <input type="checkbox" data-wg-act="toggle-fow-opt" ${uiState.fogOfWarOption ? 'checked' : ''} />
-          <span><strong>啟用戰爭迷霧（硬派偵察）</strong> — 僅顯露己方城與 1 跳鄰城，空運旅 600/420 km、艦隊海運 2 跳港城提供額外偵察視野。</span>
-        </label>
         ${resumeBannerHtml}
-        <div class="wg-mode-grid">${cards}</div>
+        <div class="wg-sc-grid">${scCards}</div>
+        <div class="wg-sc-detail">
+          <div class="wg-sc-detail-info">
+            <div class="wg-sc-detail-title">${esc(selectedSc.title)} <span class="wg-sc-tag">${esc(selectedSc.tag)}</span></div>
+            <p class="wg-sc-detail-desc">${esc(selectedSc.desc)}</p>
+            <div class="wg-sc-detail-obj"><strong>勝利目標：</strong>${esc(selectedSc.objectiveText)}</div>
+          </div>
+          ${!selectedSc.isTutorial ? `
+            <label class="wg-fow-toggle compact">
+              <input type="checkbox" data-wg-act="toggle-fow-opt" ${uiState.fogOfWarOption ? 'checked' : ''} />
+              <span><strong>戰爭迷霧</strong> — 僅顯示己方與偵察範圍</span>
+            </label>
+          ` : '<div class="wg-tut-note">🎓 教學關鎖定兩姑寺 vs AI，無迷霧並全程提供 5 步互動指引！</div>'}
+        </div>
+        <div class="wg-mode-grid compact">${cards}</div>
         <div class="wg-sm-foot">
           <button type="button" class="ctrl-btn small wg-setup-guide-btn" data-wg-act="open-guide" title="開啟輕戰棋新手指引 (H)">📖 新手指引</button>
           <button type="button" class="ctrl-btn small" data-wg-act="exit-mode">返回史實沙盤</button>

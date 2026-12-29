@@ -1,5 +1,6 @@
-// 《總署長的六年》v3.9 純資料模組（零 DOM / Three.js 依賴）
+// 《總署長的六年》v7.5 純資料模組（零 DOM / Three.js 依賴，含 72 張條件分支事件卡）
 // 四大物理死線（糧食・通膨・兵力・四代魔法）＋穩定器炸膛實戰化重構
+import { DIRECTOR_EXTRA_EVENTS } from './directorEventsExtra.js';
 
 // 與 src/state.js 二納→薩拉托 2,100 km 基準完全一致
 export const KM_PER_SVG_UNIT = 2100 / 280.5244;
@@ -1552,6 +1553,11 @@ export const EVENT_CARDS = [
     code: '軍管監察第 061 號',
     title: '《奧斯萊文糧帳與巴頓假報》',
     category: '佔領管治',
+    characterId: 'doc_technocrat',
+    characterName: '安西',
+    characterRole: '總署財政與技術官僚領袖',
+    characterColor: '#38bdf8',
+    arcName: '安西線',
     turn: 5,
     body: '稽核組查獲東線軍需官巴頓虛報奧斯萊文北港保稅筒倉損耗，暗中強徵春耕活麥種充作績效。若縱容將重創未來兩年收成，但若法辦則短期難填補雙子星缺糧黑洞。',
     choices: [
@@ -1670,6 +1676,11 @@ export const EVENT_CARDS = [
     title: '《藍線停戰談判窗口（安西線）》',
     category: '議會表決',
     isParliamentVote: true,
+    characterId: 'doc_technocrat',
+    characterName: '安西',
+    characterRole: '總署財政與技術官僚領袖',
+    characterColor: '#38bdf8',
+    arcName: '安西線',
     dynamic: true,
     priority: 100,
     condition: (s) =>
@@ -1954,6 +1965,11 @@ export const EVENT_CARDS = [
     title: '《青年黨一黨專政清洗》',
     category: '議會表決',
     isParliamentVote: true,
+    characterId: 'doc_youth',
+    characterName: '格雷',
+    characterRole: '青年黨主席',
+    characterColor: '#fb923c',
+    arcName: '格雷線',
     turn: 16,
     body: '白族青年黨強硬派格雷等人發動戰時戒嚴令，意圖取締所有溫和派政團與技術官僚內閣，宣稱「只有絕對獨裁才能打贏終局戰役」。',
     choices: [
@@ -2342,7 +2358,8 @@ export const EVENT_CARDS = [
         }
       }
     ]
-  }
+  },
+  ...DIRECTOR_EXTRA_EVENTS
 ];
 
 export const EVENT_CARD_BY_ID = Object.fromEntries(EVENT_CARDS.map((c) => [c.id, c]));

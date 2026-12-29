@@ -28,6 +28,16 @@ import {
 } from './wargameEngine.js';
 import { WargameUI } from './wargameUI.js';
 import { WG_CITY_BY_ID, WG_POWER_BY_ID, WG_TACTICAL_POWERS, WG_COMMANDERS, getUnitProfile } from './wargameData.js';
+import { WG_SCENARIO_BY_ID } from './wargameScenarios.js';
+import {
+  listSaveSlots,
+  saveToSlot,
+  loadFromSlot,
+  deleteSaveSlot,
+  syncDesktopSavesToLocal,
+  loadCampaignProgress,
+  markScenarioCleared
+} from './saveManager.js';
 import { loadGuideSeen, markGuideSeen } from './guideData.js';
 import { StoryTourController } from './storyTour.js';
 import { TimelapseRecorder } from './timelapseRecorder.js';
@@ -55,6 +65,7 @@ let playbackFinishCb = null;
 let directorArchiveOpen = false;
 let directorDoctrineModalOpen = false;
 let directorGuideOpen = false;
+let directorSavesOpen = false;
 let directorSessionLoaded = false;
 let directorArchive = loadDirectorArchive();
 
@@ -85,6 +96,11 @@ let wgPopDotsEnabled = false;
 let wgShowSetup = true;
 let wgHasStarted = false;
 let wgGuideOpen = false;
+let wgSavesOpen = false;
+let wgConfirmAttackMode = false;
+let wgLockedAction = null; // { unitId, actionType, cityId, preview }
+let wgCampaignProgress = loadCampaignProgress();
+let wgSelectedScenarioId = wgCampaignProgress?.tut_whitewater?.cleared ? 'grand_campaign' : 'tut_whitewater';
 let wgDeferAiUntilGuideClose = false;
 let wgAiBusy = false;
 let wgAiTimers = [];
@@ -109,6 +125,15 @@ const gameEngine = new GameEngine({ difficulty: 'standard' });
 const wargameEngine = new WargameEngine({ mode: 'republic_vs_ai', seed: makeRandomSeed() });
 const soundEngine = new SoundEngine();
 
+// 啟動時非同步將 Electron 桌面本機 saves/ 同步回 localStorage
+syncDesktopSavesToLocal().then(({ synced }) => {
+  if (synced > 0) {
+    refreshWgSavedSummary();
+    if (wargameModeActive) syncWargameState();
+    else if (gameModeActive) syncGameState();
+  }
+}).catch(() => {});
+
 // 首次互動自動解鎖 AudioContext
 const unlockAudioOnce = () => {
   soundEngine.unlock();
@@ -125,6 +150,8 @@ function getUiState() {
     archiveOpen: directorArchiveOpen,
     doctrineModalOpen: directorDoctrineModalOpen,
     guideOpen: directorGuideOpen,
+    savesOpen: directorSavesOpen,
+    saveSlots: directorSavesOpen ? listSaveSlots('director') : [],
     archive: directorArchive,
     directorSpecActive,
     directorSpecPaused,
@@ -141,9 +168,19 @@ function persistDirectorProgress() {
   if (gameEngine.state.isSpectator) return;
   if (gameEngine.state.ending) {
     clearDirectorSave();
+    deleteSaveSlot('director', 'auto');
     directorArchive = loadDirectorArchive();
   } else {
     saveDirectorState(gameEngine);
+    const s = gameEngine.state;
+    const y = Math.floor((s.turn - 1) / 4) + 1;
+    const q = ((s.turn - 1) % 4) + 1;
+    const docName = s.doctrine ? (RULING_DOCTRINE_BY_ID[s.doctrine]?.shortName || '') : '待定流派';
+    const ctrl = Object.values(s.theaters || {}).filter((t) => t.status === 'controlled').length;
+    saveToSlot('director', 'auto', gameEngine.serializeState(), {
+      label: '自動存檔',
+      summary: `第 ${y} 年 Q${q} · ${docName} · 控制 ${ctrl} 戰區`
+    });
   }
 }
 
@@ -520,6 +557,14 @@ function getWgUiState() {
     showSetup: wgShowSetup,
     hasStarted: wgHasStarted,
     guideOpen: wgGuideOpen,
+    savesOpen: wgSavesOpen,
+    saveSlots: wgSavesOpen ? listSaveSlots('wargame') : [],
+    selectedScenarioId: wgSelectedScenarioId,
+    campaignProgress: wgCampaignProgress,
+    confirmAttackMode: wgConfirmAttackMode,
+    combatPreview: wgLockedAction?.preview || null,
+    combatPreviewLocked: Boolean(wgLockedAction),
+    victory: wargameEngine.state.victory,
     aiBusy: wgAiBusy,
     spectatorPaused: wgSpectatorPaused,
     spectatorSpeed: wgSpectatorSpeed,
@@ -544,14 +589,70 @@ function refreshWgSavedSummary() {
 function persistWargameProgress() {
   if (wargameEngine.isSpectatorMode()) return;
   if (wargameEngine.state.victory) {
+    const vic = wargameEngine.state.victory;
+    if (vic.winner === 'republic' || wargameEngine.state.mode === 'coalition_vs_ai') {
+      wgCampaignProgress = markScenarioCleared(wargameEngine.state.scenarioId, {
+        turn: wargameEngine.state.turn,
+        winner: vic.winner
+      });
+    }
     clearWargameSave();
+    deleteSaveSlot('wargame', 'auto');
     wgSavedSummary = null;
     return;
   }
   if (!wgHasStarted) return;
+  const serialized = wargameEngine.serializeState();
   if (saveWargameState(wargameEngine)) {
-    wgSavedSummary = getWargameSaveSummary(wargameEngine.serializeState());
+    wgSavedSummary = getWargameSaveSummary(serialized);
   }
+  const sc = wargameEngine.getScenario();
+  const facName = wargameEngine.state.activeFaction === 'coalition' ? '反白族聯軍' : '兩姑寺';
+  saveToSlot('wargame', 'auto', serialized, {
+    label: '自動存檔',
+    summary: `${sc.title} · 第 ${wargameEngine.state.turn} 回合 · ${facName}`
+  });
+}
+
+function afterWgHumanAction(res) {
+  wgLockedAction = null;
+  const tutRes = wargameEngine.evaluateTutorialProgress(res);
+  persistWargameProgress();
+  syncWargameState();
+  playWgEventFx(res);
+  if (tutRes?.advanced) {
+    soundEngine.playVotePass();
+    const nextMsg = tutRes.nextStep
+      ? ` → 下一目標：${tutRes.nextStep.title}`
+      : '！現在可奪取最後目標通關！';
+    wargameUI.showToast(`🎓 完成步驟 ${tutRes.completedStep.stepNum}【${tutRes.completedStep.title}】${nextMsg}`);
+  }
+}
+
+function executeWgLockedOrDirectAction(unitId, actionType, cityId) {
+  const sel = wargameEngine.getUnitById(unitId);
+  if (!sel) return false;
+  const labelMap = {
+    attack: `進攻 ${WG_CITY_BY_ID[cityId]?.shortName || cityId}`,
+    sabotage: `破襲 ${WG_CITY_BY_ID[cityId]?.shortName || cityId}`,
+    bombard: `砲擊 ${WG_CITY_BY_ID[cityId]?.shortName || cityId}`
+  };
+  wargameEngine.pushUndoSnapshot(labelMap[actionType] || '部隊行動');
+  const res = wargameEngine.executeUnitAction(unitId, actionType, cityId);
+  if (!res.ok) {
+    wargameEngine.undoStack.pop();
+    wargameUI.showToast(res.reason);
+    return false;
+  }
+  wgActionMode = 'default';
+  wgSelectedCityId = cityId;
+  wgSelectedUnitId = (actionType === 'attack' && res.blitzTriggered) ? sel.id : null;
+  scene.setWargameHoverArc(null, null);
+  afterWgHumanAction(res);
+  if (actionType === 'attack' && res.blitzTriggered) {
+    wargameUI.showToast('⚡ 黑石裝甲團觸發「閃擊穿插」，可立即乘勝追擊！');
+  }
+  return true;
 }
 
 function clearWgTargetModes() {
@@ -560,7 +661,9 @@ function clearWgTargetModes() {
   wgSelectedEngineerId = null;
   wgRecruitType = null;
   wgActionMode = 'default';
+  wgLockedAction = null;
   scene.setWargameHoverArc(null, null);
+  wargameUI?.updateCombatPreview?.(null, false);
 }
 
 function stopWgAiTimers() {
@@ -845,8 +948,11 @@ function runWgAiTurnIfNeeded() {
 
 function handleWargamePowerTarget(cityId, unitId = null) {
   if (!wgSelectedPowerId) return false;
+  const pName = WG_POWER_BY_ID[wgSelectedPowerId]?.shortName || '戰術大招';
+  wargameEngine.pushUndoSnapshot(`施放 ${pName}`);
   const res = wargameEngine.useTacticalPower(wgSelectedPowerId, { cityId, unitId });
   if (!res.ok) {
+    wargameEngine.undoStack.pop();
     wargameUI.showToast(res.reason);
     return true;
   }
@@ -856,9 +962,7 @@ function handleWargamePowerTarget(cityId, unitId = null) {
     wgSelectedUnitId = res.unitId;
   }
   scene.setWargameHoverArc(null, null);
-  persistWargameProgress();
-  syncWargameState();
-  playWgEventFx(res);
+  afterWgHumanAction(res);
   return true;
 }
 
@@ -897,17 +1001,18 @@ function handleWargameUnitClick(unitId) {
 
   // -1. 名將派駐模式
   if (wgSelectedCommanderId) {
+    const cName = WG_COMMANDERS[wgSelectedCommanderId]?.shortName || '名將';
+    wargameEngine.pushUndoSnapshot(`派駐 ${cName}`);
     const res = wargameEngine.assignCommander(wgSelectedCommanderId, u.id);
     if (!res.ok) {
+      wargameEngine.undoStack.pop();
       wargameUI.showToast(res.reason);
       return;
     }
     wgSelectedCommanderId = null;
     wgSelectedUnitId = u.id;
     wgSelectedCityId = u.cityId;
-    persistWargameProgress();
-    syncWargameState();
-    playWgEventFx(res);
+    afterWgHumanAction(res);
     return;
   }
 
@@ -956,32 +1061,33 @@ function handleWargameCityClick(cityId) {
       wargameUI.showToast('請點擊駐有己方滿補給且未配將部隊的城市或棋子。');
       return;
     }
+    const cName = WG_COMMANDERS[wgSelectedCommanderId]?.shortName || '名將';
+    wargameEngine.pushUndoSnapshot(`派駐 ${cName}`);
     const res = wargameEngine.assignCommander(wgSelectedCommanderId, occ.id);
     if (!res.ok) {
+      wargameEngine.undoStack.pop();
       wargameUI.showToast(res.reason);
       return;
     }
     wgSelectedCommanderId = null;
     wgSelectedUnitId = occ.id;
     wgSelectedCityId = cityId;
-    persistWargameProgress();
-    syncWargameState();
-    playWgEventFx(res);
+    afterWgHumanAction(res);
     return;
   }
 
   // -0.5 工兵建設模式
   if (wgSelectedEngineerId) {
+    wargameEngine.pushUndoSnapshot(`工兵 ${WG_CITY_BY_ID[cityId]?.shortName || cityId}`);
     const res = wargameEngine.executeEngineer(wgSelectedEngineerId, cityId);
     if (!res.ok) {
+      wargameEngine.undoStack.pop();
       wargameUI.showToast(res.reason);
       return;
     }
     wgSelectedEngineerId = null;
     wgSelectedCityId = cityId;
-    persistWargameProgress();
-    syncWargameState();
-    playWgEventFx(res);
+    afterWgHumanAction(res);
     return;
   }
 
@@ -994,17 +1100,17 @@ function handleWargameCityClick(cityId) {
 
   // 1. 徵兵放置模式
   if (wgRecruitType) {
+    wargameEngine.pushUndoSnapshot(`徵兵 ${WG_CITY_BY_ID[cityId]?.shortName || cityId}`);
     const res = wargameEngine.recruitUnit(cityId, wgRecruitType, wargameEngine.state.activeFaction);
     if (!res.ok) {
+      wargameEngine.undoStack.pop();
       wargameUI.showToast(res.reason);
       return;
     }
     wgRecruitType = null;
     wgSelectedCityId = cityId;
     wgSelectedUnitId = null;
-    persistWargameProgress();
-    syncWargameState();
-    playWgEventFx(res);
+    afterWgHumanAction(res);
     return;
   }
 
@@ -1014,59 +1120,51 @@ function handleWargameCityClick(cityId) {
     if (sel && sel.faction === wargameEngine.state.activeFaction && !sel.hasActed) {
       const reach = wargameEngine.getReachableTargets(sel.id);
       if (wgActionMode === 'sabotage' && reach.sabotage.some((x) => x.cityId === cityId)) {
-        const res = wargameEngine.executeUnitAction(sel.id, 'sabotage', cityId);
-        if (res.ok) {
-          wgActionMode = 'default';
-          wgSelectedCityId = cityId;
-          wgSelectedUnitId = null;
-          scene.setWargameHoverArc(null, null);
-          persistWargameProgress();
-          syncWargameState();
-          playWgEventFx(res);
-        } else wargameUI.showToast(res.reason);
+        if (wgConfirmAttackMode && !(wgLockedAction && wgLockedAction.unitId === sel.id && wgLockedAction.actionType === 'sabotage' && wgLockedAction.cityId === cityId)) {
+          const prev = wargameEngine.previewSpecialAction(sel.id, 'sabotage', cityId);
+          wgLockedAction = { unitId: sel.id, actionType: 'sabotage', cityId, preview: prev };
+          wargameUI.updateCombatPreview(prev, true);
+          soundEngine.playStamp();
+          return;
+        }
+        executeWgLockedOrDirectAction(sel.id, 'sabotage', cityId);
         return;
       }
       if (wgActionMode === 'bombard' && reach.bombard.some((x) => x.cityId === cityId)) {
-        const res = wargameEngine.executeUnitAction(sel.id, 'bombard', cityId);
-        if (res.ok) {
-          wgActionMode = 'default';
-          wgSelectedCityId = cityId;
-          wgSelectedUnitId = null;
-          scene.setWargameHoverArc(null, null);
-          persistWargameProgress();
-          syncWargameState();
-          playWgEventFx(res);
-        } else wargameUI.showToast(res.reason);
+        if (wgConfirmAttackMode && !(wgLockedAction && wgLockedAction.unitId === sel.id && wgLockedAction.actionType === 'bombard' && wgLockedAction.cityId === cityId)) {
+          const prev = wargameEngine.previewSpecialAction(sel.id, 'bombard', cityId);
+          wgLockedAction = { unitId: sel.id, actionType: 'bombard', cityId, preview: prev };
+          wargameUI.updateCombatPreview(prev, true);
+          soundEngine.playStamp();
+          return;
+        }
+        executeWgLockedOrDirectAction(sel.id, 'bombard', cityId);
         return;
       }
       if (reach.attack.some((x) => x.cityId === cityId)) {
-        const res = wargameEngine.executeUnitAction(sel.id, 'attack', cityId);
-        if (res.ok) {
-          wgActionMode = 'default';
-          wgSelectedCityId = cityId;
-          // 兩姑寺黑石裝甲團觸發「閃擊穿插」時保持選取狀態，方便直接再動！
-          wgSelectedUnitId = res.blitzTriggered ? sel.id : null;
-          scene.setWargameHoverArc(null, null);
-          persistWargameProgress();
-          syncWargameState();
-          playWgEventFx(res);
-          if (res.blitzTriggered) {
-            wargameUI.showToast('⚡ 黑石裝甲團觸發「閃擊穿插」，可立即乘勝追擊！');
-          }
-        } else wargameUI.showToast(res.reason);
+        if (wgConfirmAttackMode && !(wgLockedAction && wgLockedAction.unitId === sel.id && wgLockedAction.actionType === 'attack' && wgLockedAction.cityId === cityId)) {
+          const prev = wargameEngine.previewCombat(sel.id, cityId);
+          wgLockedAction = { unitId: sel.id, actionType: 'attack', cityId, preview: prev };
+          wargameUI.updateCombatPreview(prev, true);
+          soundEngine.playStamp();
+          return;
+        }
+        executeWgLockedOrDirectAction(sel.id, 'attack', cityId);
         return;
       }
       if (reach.move.some((x) => x.cityId === cityId)) {
+        wargameEngine.pushUndoSnapshot(`移動至 ${WG_CITY_BY_ID[cityId]?.shortName || cityId}`);
         const res = wargameEngine.executeUnitAction(sel.id, 'move', cityId);
         if (res.ok) {
           wgActionMode = 'default';
           wgSelectedCityId = cityId;
           wgSelectedUnitId = null;
           scene.setWargameHoverArc(null, null);
-          persistWargameProgress();
-          syncWargameState();
-          playWgEventFx(res);
-        } else wargameUI.showToast(res.reason);
+          afterWgHumanAction(res);
+        } else {
+          wargameEngine.undoStack.pop();
+          wargameUI.showToast(res.reason);
+        }
         return;
       }
     }
@@ -1106,14 +1204,23 @@ const scene = new WarSandtableScene(canvasRoot, {
             if (isSab || isBm || isAtk || isMv) {
               const col = isSab ? 0xfacc15 : isBm ? 0x06b6d4 : isAtk ? 0xf97316 : 0x38bdf8;
               scene.setWargameHoverArc(WG_CITY_BY_ID[sel.cityId]?.coords, WG_CITY_BY_ID[targetCityId]?.coords, col);
+              if (!wgLockedAction) {
+                if (isSab) wargameUI.updateCombatPreview(wargameEngine.previewSpecialAction(sel.id, 'sabotage', targetCityId), false);
+                else if (isBm) wargameUI.updateCombatPreview(wargameEngine.previewSpecialAction(sel.id, 'bombard', targetCityId), false);
+                else if (isAtk) wargameUI.updateCombatPreview(wargameEngine.previewCombat(sel.id, targetCityId), false);
+                else wargameUI.updateCombatPreview(null, false);
+              }
             } else {
               scene.setWargameHoverArc(null, null);
+              if (!wgLockedAction) wargameUI.updateCombatPreview(null, false);
             }
           } else {
             scene.setWargameHoverArc(null, null);
+            if (!wgLockedAction) wargameUI.updateCombatPreview(null, false);
           }
         } else {
           scene.setWargameHoverArc(null, null);
+          if (!wgLockedAction) wargameUI.updateCombatPreview(null, false);
         }
         const tipHtml = wargameUI.formatTooltip(hit, wargameEngine, getWgUiState());
         if (tipHtml) {
@@ -1123,6 +1230,7 @@ const scene = new WarSandtableScene(canvasRoot, {
         }
       } else {
         scene.setWargameHoverArc(null, null);
+        if (!wgLockedAction) wargameUI.updateCombatPreview(null, false);
         ui.updateTooltip(null, cx, cy);
       }
       return;
@@ -1194,26 +1302,36 @@ const scene = new WarSandtableScene(canvasRoot, {
 });
 
 const wargameUI = new WargameUI({
+  onPickScenario: (scId) => {
+    if (!WG_SCENARIO_BY_ID[scId]) return;
+    wgSelectedScenarioId = scId;
+    soundEngine.playStamp();
+    syncWargameState();
+  },
   onStartMode: (modeId) => {
     stopWgReplay(false);
     stopWgAiTimers();
+    const sc = WG_SCENARIO_BY_ID[wgSelectedScenarioId] || WG_SCENARIO_BY_ID.grand_campaign;
     if (modeId !== 'ai_spectator') {
       clearWargameSave();
     }
     wgSpectatorPaused = false;
     wgSpectatorPauseCap = 60;
-    wargameEngine.reset(modeId, makeRandomSeed(), { fogOfWar: modeId === 'ai_spectator' ? false : wgFogOfWarOption });
+    wargameEngine.reset(modeId, makeRandomSeed(), {
+      scenarioId: sc.id,
+      fogOfWar: (modeId === 'ai_spectator' || sc.isTutorial) ? false : wgFogOfWarOption
+    });
     wgHasStarted = true;
     wgShowSetup = false;
     wgSelectedUnitId = null;
     wgDockTab = 'powers';
     clearWgTargetModes();
-    wgSelectedCityId = modeId === 'coalition_vs_ai' ? 'sofiavia' : 'yindong';
+    wgSelectedCityId = modeId === 'coalition_vs_ai' ? (sc.coalitionCore?.[0] || 'sofiavia') : (sc.republicCore?.[0] || 'yindong');
     persistWargameProgress();
     soundEngine.unlock();
     soundEngine.playTelegraph();
     const isHumanMode = modeId === 'republic_vs_ai' || modeId === 'coalition_vs_ai' || modeId === 'hotseat_pvp';
-    const shouldAutoGuide = isHumanMode && !loadGuideSeen().wargame;
+    const shouldAutoGuide = !sc.isTutorial && isHumanMode && !loadGuideSeen().wargame;
     if (shouldAutoGuide) {
       wargameUI.guideTabIndex = 0;
       wgGuideOpen = true;
@@ -1223,12 +1341,124 @@ const wargameUI = new WargameUI({
       wgDeferAiUntilGuideClose = false;
     }
     syncWargameState();
-    if (modeId === 'ai_spectator') {
+    if (sc.cameraFocus) {
+      scene.focusOnSvgCoords(sc.cameraFocus, 600);
+    }
+    if (sc.isTutorial) {
+      wargameUI.showToast('🎓 已啟動 5 回合互動教學！請依上方任務條操作。');
+    } else if (modeId === 'ai_spectator') {
       wargameUI.showToast('已啟動 AI 雙邊對戰觀戰（按 Space 暫停／繼續）');
     }
     if (!shouldAutoGuide) {
       runWgAiTurnIfNeeded();
     }
+  },
+  onUndo: () => {
+    if (wgAiBusy || wgReplayActive || wargameEngine.state.victory) return;
+    const res = wargameEngine.undoLastAction();
+    if (!res.ok) {
+      wargameUI.showToast(res.reason);
+      return;
+    }
+    wgSelectedUnitId = null;
+    clearWgTargetModes();
+    persistWargameProgress();
+    soundEngine.playStamp();
+    syncWargameState();
+    wargameUI.showToast(`↩ 已悔棋：${res.label}`);
+  },
+  onToggleConfirmMode: () => {
+    wgConfirmAttackMode = !wgConfirmAttackMode;
+    wgLockedAction = null;
+    wargameUI.updateCombatPreview(null, false);
+    soundEngine.playStamp();
+    wargameUI.showToast(wgConfirmAttackMode ? '已開啟「點擊確認開火」模式' : '已切換為「懸停預估・點擊直攻」模式');
+    syncWargameState();
+  },
+  onConfirmLockedAction: () => {
+    if (!wgLockedAction) return;
+    const { unitId, actionType, cityId } = wgLockedAction;
+    executeWgLockedOrDirectAction(unitId, actionType, cityId);
+  },
+  onCancelLockedAction: () => {
+    wgLockedAction = null;
+    wargameUI.updateCombatPreview(null, false);
+    soundEngine.playStamp();
+  },
+  onFocusCity: (cityId) => {
+    const coords = WG_CITY_BY_ID[cityId]?.coords;
+    if (coords) scene.focusOnSvgCoords(coords, 460);
+    soundEngine.playStamp();
+  },
+  onSkipTutorial: () => {
+    wargameEngine.skipTutorial();
+    persistWargameProgress();
+    soundEngine.playStamp();
+    syncWargameState();
+  },
+  onOpenSaves: () => {
+    wgSavesOpen = true;
+    soundEngine.playStamp();
+    syncWargameState();
+  },
+  onCloseSaves: () => {
+    wgSavesOpen = false;
+    syncWargameState();
+  },
+  onSaveSlot: (slotId, label) => {
+    if (!wgHasStarted || wargameEngine.state.victory) {
+      wargameUI.showToast('目前無進行中戰局可存檔。');
+      return;
+    }
+    const sc = wargameEngine.getScenario();
+    const facName = wargameEngine.state.activeFaction === 'coalition' ? '反白族聯軍' : '兩姑寺';
+    const res = saveToSlot('wargame', slotId, wargameEngine.serializeState(), {
+      label,
+      summary: `${sc.title} · 第 ${wargameEngine.state.turn} 回合 · ${facName}`
+    });
+    if (!res.ok) wargameUI.showToast(res.reason);
+    else {
+      soundEngine.playStamp();
+      wargameUI.showToast(`💾 已儲存至【${res.record.label}】`);
+    }
+    syncWargameState();
+  },
+  onLoadSlot: (slotId) => {
+    const loaded = loadFromSlot('wargame', slotId);
+    if (!loaded.ok) {
+      wargameUI.showToast(loaded.reason);
+      return;
+    }
+    stopWgReplay(false);
+    stopWgAiTimers();
+    const res = wargameEngine.loadSerializedState(loaded.payload);
+    if (!res.ok) {
+      wargameUI.showToast(res.reason);
+      return;
+    }
+    wgSavesOpen = false;
+    wgShowSetup = false;
+    wgHasStarted = true;
+    wgGuideOpen = false;
+    wgSelectedUnitId = null;
+    wgSelectedScenarioId = wargameEngine.state.scenarioId || 'grand_campaign';
+    wgFogOfWarOption = Boolean(wargameEngine.state.fogOfWar);
+    clearWgTargetModes();
+    const sc = wargameEngine.getScenario();
+    wgSelectedCityId = sc.republicCore?.[0] || 'yindong';
+    refreshWgSavedSummary();
+    soundEngine.playTelegraph();
+    syncWargameState();
+    if (sc.cameraFocus) scene.focusOnSvgCoords(sc.cameraFocus, 520);
+    wargameUI.showToast(`▶ 已讀取【${loaded.record.label}】（第 ${res.turn} 回合）`);
+    runWgAiTurnIfNeeded();
+  },
+  onDeleteSlot: (slotId) => {
+    deleteSaveSlot('wargame', slotId);
+    if (slotId === 'auto') wgSavedSummary = null;
+    soundEngine.playStamp();
+    wargameUI.showToast('已刪除該槽位存檔。');
+    syncWargameState();
   },
   onResumeSave: () => {
     stopWgReplay(false);
@@ -1375,26 +1605,26 @@ const wargameUI = new WargameUI({
     syncWargameState();
   },
   onReinforceUnit: (unitId) => {
+    wargameEngine.pushUndoSnapshot('部隊補員');
     const res = wargameEngine.executeUnitAction(unitId, 'reinforce');
     if (!res.ok) {
+      wargameEngine.undoStack.pop();
       wargameUI.showToast(res.reason);
       return;
     }
     clearWgTargetModes();
-    persistWargameProgress();
-    syncWargameState();
-    playWgEventFx(res);
+    afterWgHumanAction(res);
   },
   onEntrenchUnit: (unitId) => {
+    wargameEngine.pushUndoSnapshot('掘壕固守');
     const res = wargameEngine.executeUnitAction(unitId, 'entrench');
     if (!res.ok) {
+      wargameEngine.undoStack.pop();
       wargameUI.showToast(res.reason);
       return;
     }
     clearWgTargetModes();
-    persistWargameProgress();
-    syncWargameState();
-    playWgEventFx(res);
+    afterWgHumanAction(res);
   },
   onCastPower: (powerId) => {
     if (wgAiBusy || wgReplayActive || wargameEngine.state.victory) return;
@@ -1410,15 +1640,15 @@ const wargameUI = new WargameUI({
     }
     const power = WG_POWER_BY_ID[powerId];
     if (power?.targetType === 'instant') {
+      wargameEngine.pushUndoSnapshot(`施放 ${power.shortName}`);
       const res = wargameEngine.useTacticalPower(powerId);
       if (!res.ok) {
+        wargameEngine.undoStack.pop();
         wargameUI.showToast(res.reason);
         return;
       }
       wgSelectedPowerId = null;
-      persistWargameProgress();
-      syncWargameState();
-      playWgEventFx(res);
+      afterWgHumanAction(res);
       return;
     }
     clearWgTargetModes();
@@ -1475,14 +1705,14 @@ const wargameUI = new WargameUI({
     }
     // 若目前已選中一個空閒可編樞紐城且無駐軍，直接於該城徵兵
     if (wgSelectedCityId && !wgSelectedUnitId && wargameEngine.canRecruitAt(wgSelectedCityId, unitType, wargameEngine.state.activeFaction).ok) {
+      wargameEngine.pushUndoSnapshot(`徵兵 ${WG_CITY_BY_ID[wgSelectedCityId]?.shortName || wgSelectedCityId}`);
       const res = wargameEngine.recruitUnit(wgSelectedCityId, unitType, wargameEngine.state.activeFaction);
       if (res.ok) {
         clearWgTargetModes();
-        persistWargameProgress();
-        syncWargameState();
-        playWgEventFx(res);
+        afterWgHumanAction(res);
         return;
       }
+      wargameEngine.undoStack.pop();
     }
     const hubs = wargameEngine.getRecruitableCities(unitType, wargameEngine.state.activeFaction);
     if (hubs.length === 0) {
@@ -1535,21 +1765,27 @@ const wargameUI = new WargameUI({
     wgGuideOpen = false;
     wgDeferAiUntilGuideClose = false;
     const mode = wargameEngine.state.mode;
+    const scId = wargameEngine.state.scenarioId || 'grand_campaign';
+    const sc = WG_SCENARIO_BY_ID[scId] || WG_SCENARIO_BY_ID.grand_campaign;
     if (mode !== 'ai_spectator') {
       clearWargameSave();
     }
     wgSpectatorPaused = false;
     wgSpectatorPauseCap = 60;
-    wargameEngine.reset(mode, makeRandomSeed(), { fogOfWar: mode === 'ai_spectator' ? false : Boolean(wargameEngine.state.fogOfWar) });
+    wargameEngine.reset(mode, makeRandomSeed(), {
+      scenarioId: scId,
+      fogOfWar: (mode === 'ai_spectator' || sc.isTutorial) ? false : Boolean(wargameEngine.state.fogOfWar)
+    });
     wgHasStarted = true;
     wgShowSetup = false;
     wgSelectedUnitId = null;
     wgDockTab = 'powers';
     clearWgTargetModes();
-    wgSelectedCityId = mode === 'coalition_vs_ai' ? 'sofiavia' : 'yindong';
+    wgSelectedCityId = mode === 'coalition_vs_ai' ? (sc.coalitionCore?.[0] || 'sofiavia') : (sc.republicCore?.[0] || 'yindong');
     persistWargameProgress();
     soundEngine.playTelegraph();
     syncWargameState();
+    if (sc.cameraFocus) scene.focusOnSvgCoords(sc.cameraFocus, 520);
     runWgAiTurnIfNeeded();
   },
   onExitMode: () => setActiveMode('historical')
@@ -1566,18 +1802,89 @@ const gameUI = new GameUI({
     syncGameState();
   },
   onIndustryPreset: (ammo, equipment, civil) => {
+    gameEngine.pushPlanUndo('調整工業配比');
     gameEngine.setIndustryPreset(ammo, equipment, civil);
     persistDirectorProgress();
     soundEngine.playStamp();
     syncGameState();
   },
   onSetBreadRation: (rationId) => {
+    gameEngine.pushPlanUndo('調整配給標準');
     const res = gameEngine.setBreadRation(rationId);
-    if (!res.ok) gameUI.showToast(res.reason);
-    else {
+    if (!res.ok) {
+      gameEngine.planUndoStack.pop();
+      gameUI.showToast(res.reason);
+    } else {
       persistDirectorProgress();
       soundEngine.playStamp();
     }
+    syncGameState();
+  },
+  onUndoPlan: () => {
+    const res = gameEngine.undoLastPlanAction();
+    if (!res.ok) {
+      gameUI.showToast(res.reason);
+      return;
+    }
+    persistDirectorProgress();
+    soundEngine.playStamp();
+    syncGameState();
+    gameUI.showToast(`↩ 已撤銷：${res.label}`);
+  },
+  onOpenSaves: () => {
+    directorSavesOpen = true;
+    soundEngine.playStamp();
+    syncGameState();
+  },
+  onCloseSaves: () => {
+    directorSavesOpen = false;
+    syncGameState();
+  },
+  onSaveSlot: (slotId, label) => {
+    if (directorSpecActive || isPlayingTurn) {
+      gameUI.showToast('AI 觀戰或演播期間暫無法手動存檔。');
+      return;
+    }
+    const s = gameEngine.state;
+    const y = Math.floor((s.turn - 1) / 4) + 1;
+    const q = ((s.turn - 1) % 4) + 1;
+    const docName = s.doctrine ? (RULING_DOCTRINE_BY_ID[s.doctrine]?.shortName || '') : '待定流派';
+    const ctrl = Object.values(s.theaters || {}).filter((t) => t.status === 'controlled').length;
+    const res = saveToSlot('director', slotId, gameEngine.serializeState(), {
+      label,
+      summary: `第 ${y} 年 Q${q} · ${docName} · 控制 ${ctrl} 戰區`
+    });
+    if (!res.ok) gameUI.showToast(res.reason);
+    else {
+      soundEngine.playStamp();
+      gameUI.showToast(`💾 已儲存至【${res.record.label}】`);
+    }
+    syncGameState();
+  },
+  onLoadSlot: (slotId) => {
+    const loaded = loadFromSlot('director', slotId);
+    if (!loaded.ok) {
+      gameUI.showToast(loaded.reason);
+      return;
+    }
+    stopPlayback(false);
+    const res = gameEngine.loadSerializedState(loaded.payload);
+    if (!res.ok) {
+      gameUI.showToast(res.reason);
+      return;
+    }
+    directorSavesOpen = false;
+    selectedUnitId = null;
+    directorSessionLoaded = true;
+    soundEngine.playTelegraph();
+    syncGameState();
+    gameUI.showToast(`▶ 已讀取【${loaded.record.label}】（${res.turnLabel || ''}）`);
+  },
+  onDeleteSlot: (slotId) => {
+    deleteSaveSlot('director', slotId);
+    if (slotId === 'auto') clearDirectorSave();
+    soundEngine.playStamp();
+    gameUI.showToast('已刪除該槽位存檔。');
     syncGameState();
   },
   onOpenArchive: () => {
@@ -1654,8 +1961,10 @@ const gameUI = new GameUI({
   onSelectUnit: (unitId) => handleGameUnitSelect(unitId),
   onGameTargetSelect: (theaterId, cx, cy) => handleGameTargetSelect(theaterId, cx, cy),
   onAssignUnitOrder: (unitId, action, targetId) => {
+    gameEngine.pushPlanUndo(`軍團指令 ${gameEngine.getLocationName(targetId)}`);
     const res = gameEngine.setUnitOrder(unitId, action, targetId);
     if (!res.ok) {
+      gameEngine.planUndoStack.pop();
       gameUI.showToast(res.reason);
       return;
     }
@@ -1667,38 +1976,49 @@ const gameUI = new GameUI({
     syncGameState();
   },
   onClearUnitOrder: (unitId) => {
+    gameEngine.pushPlanUndo('取消軍團指令');
     gameEngine.clearUnitOrder(unitId);
     persistDirectorProgress();
     syncGameState();
   },
   onToggleProject: (projectId) => {
+    gameEngine.pushPlanUndo('國防工程排程');
     const res = gameEngine.toggleProjectOrder(projectId);
-    if (!res.ok) gameUI.showToast(res.reason);
-    else {
+    if (!res.ok) {
+      gameEngine.planUndoStack.pop();
+      gameUI.showToast(res.reason);
+    } else {
       persistDirectorProgress();
       soundEngine.playStamp();
     }
     syncGameState();
   },
   onToggleBranch: (branchId) => {
+    gameEngine.pushPlanUndo('軍工分支選擇');
     const res = gameEngine.toggleBranchOrder(branchId);
-    if (!res.ok) gameUI.showToast(res.reason);
-    else {
+    if (!res.ok) {
+      gameEngine.planUndoStack.pop();
+      gameUI.showToast(res.reason);
+    } else {
       persistDirectorProgress();
       soundEngine.playStamp();
     }
     syncGameState();
   },
   onToggleEmergency: (actionId) => {
+    gameEngine.pushPlanUndo('緊急調撥排程');
     const res = gameEngine.toggleEmergencyOrder(actionId);
-    if (!res.ok) gameUI.showToast(res.reason);
-    else {
+    if (!res.ok) {
+      gameEngine.planUndoStack.pop();
+      gameUI.showToast(res.reason);
+    } else {
       persistDirectorProgress();
       soundEngine.playStamp();
     }
     syncGameState();
   },
   onClearOrders: () => {
+    gameEngine.pushPlanUndo('清空本季指令');
     gameEngine.clearAllOrders();
     gameUI.hideTacticPopover();
     persistDirectorProgress();
@@ -2392,6 +2712,21 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (wargameModeActive) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (!wgShowSetup && !wgGuideOpen && !wgSavesOpen && !wgReplayActive && !wgAiBusy && !wargameEngine.state.victory && wargameEngine.isHumanTurn()) {
+        e.preventDefault();
+        const res = wargameEngine.undoLastAction();
+        if (res.ok) {
+          wgSelectedUnitId = null;
+          clearWgTargetModes();
+          persistWargameProgress();
+          soundEngine.playStamp();
+          syncWargameState();
+          wargameUI.showToast(`↩ 已悔棋：${res.label}`);
+        }
+      }
+      return;
+    }
     if (e.key === 'r' || e.key === 'R') {
       scene.resetView();
       return;
@@ -2401,7 +2736,13 @@ window.addEventListener('keydown', (e) => {
       return;
     }
     if (e.code === 'Escape') {
-      if (wgGuideOpen) {
+      if (wgSavesOpen) {
+        wgSavesOpen = false;
+        syncWargameState();
+      } else if (wgLockedAction) {
+        wgLockedAction = null;
+        wargameUI.updateCombatPreview(null, false);
+      } else if (wgGuideOpen) {
         closeWgGuide();
       } else if (wgReplayActive) {
         stopWgReplay(true);
@@ -2486,13 +2827,14 @@ window.addEventListener('keydown', (e) => {
         return;
       }
       if (power.targetType === 'instant') {
+        wargameEngine.pushUndoSnapshot(`施放 ${power.shortName}`);
         const res = wargameEngine.useTacticalPower(power.id);
-        if (!res.ok) wargameUI.showToast(res.reason);
-        else {
+        if (!res.ok) {
+          wargameEngine.undoStack.pop();
+          wargameUI.showToast(res.reason);
+        } else {
           wgSelectedPowerId = null;
-          persistWargameProgress();
-          syncWargameState();
-          playWgEventFx(res);
+          afterWgHumanAction(res);
         }
         return;
       }
@@ -2523,6 +2865,19 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (gameModeActive) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (!isPlayingTurn && !directorSpecActive && !directorSavesOpen && gameEngine.canUndoPlan()) {
+        e.preventDefault();
+        const res = gameEngine.undoLastPlanAction();
+        if (res.ok) {
+          persistDirectorProgress();
+          soundEngine.playStamp();
+          syncGameState();
+          gameUI.showToast(`↩ 已撤銷：${res.label}`);
+        }
+      }
+      return;
+    }
     if (e.key === 'r' || e.key === 'R') {
       scene.resetView();
     } else if (e.key === 't' || e.key === 'T') {
@@ -2543,7 +2898,10 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       stopPlayback(true);
     } else if (e.code === 'Escape') {
-      if (directorGuideOpen) {
+      if (directorSavesOpen) {
+        directorSavesOpen = false;
+        syncGameState();
+      } else if (directorGuideOpen) {
         closeDirectorGuide();
       } else if (directorSpecSetupOpen) {
         directorSpecSetupOpen = false;
