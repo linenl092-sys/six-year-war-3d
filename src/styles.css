@@ -632,6 +632,7 @@ body {
 
 .sw-plate { background: #64748b; }
 .sw-terrain { background: linear-gradient(135deg, #567862 0%, #7a6345 55%, #dce8f5 100%); }
+.sw-river { background: linear-gradient(90deg, #0c4a6e 0%, #38bdf8 50%, #0c4a6e 100%); box-shadow: 0 0 5px rgba(56, 189, 248, 0.55); }
 .sw-water { background: linear-gradient(135deg, #0c2444 0%, #1d5a8a 60%, #7dd3fc 100%); }
 .sw-rail { background: repeating-linear-gradient(90deg, #fde68a, #fde68a 3px, #0f172a 3px, #0f172a 5px); }
 .sw-arrow { background: #38bdf8; }

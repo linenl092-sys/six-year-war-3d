@@ -330,6 +330,7 @@ export class WarUI {
     const layerMap = {
       'chk-territories': 'territories',
       'chk-terrain': 'terrain',
+      'chk-rivers': 'rivers',
       'chk-water': 'water',
       'chk-railways': 'railways',
       'chk-arrows': 'arrows',
@@ -680,6 +681,7 @@ export class WarUI {
     const idMap = {
       territories: 'chk-territories',
       terrain: 'chk-terrain',
+      rivers: 'chk-rivers',
       water: 'chk-water',
       railways: 'chk-railways',
       arrows: 'chk-arrows',

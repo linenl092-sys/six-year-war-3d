@@ -211,6 +211,26 @@ const PLATEAU_REGIONS = [
     snowLine: 1.46
   },
   {
+    id: 'ulikedi-west-terrace',
+    plateKey: 'ulikedi:0',
+    baseH: 0.56,
+    tiers: 2,
+    steepness: 4.5,
+    warpAmp: 8,
+    warpScale: 0.038,
+    lobes: [
+      { cx: 816, cy: 332, rx: 30, ry: 32 }
+    ],
+    palette: {
+      foot: '#445937',
+      cliff: '#62784f',
+      top: '#8ea86d',
+      high: '#c2d1a7',
+      snow: '#eff3ea'
+    },
+    snowLine: 1.5
+  },
+  {
     id: 'nongpa-highland',
     plateKey: 'nongpa:0',
     baseH: 0.78,
@@ -412,6 +432,39 @@ const RIDGE_CHAINS = [
     snowLine: 1.48,
     palette: { foot: '#445937', cliff: '#62784f', top: '#8ea86d', high: '#c2d1a7', snow: '#eff3ea' }
   },
+  // 9b. 農帕西緣緩坡低嶺（銜接中央高原往薩拉托平原過渡）
+  {
+    id: 'nongpa-west-foothill',
+    plateKey: 'nongpa:0',
+    pts: [[846, 342], [876, 368]],
+    width: 18,
+    peakH: 0.74,
+    noiseSeed: 919,
+    snowLine: 1.65,
+    palette: { foot: '#33524d', cliff: '#4b6e68', top: '#739991', high: '#b2cbc5', snow: '#e8f1ef' }
+  },
+  // 9c. 西俄山口凍土脊線（m15 西俄凍土阻擊戰北境門戶）
+  {
+    id: 'russ-west-pass',
+    plateKey: 'russ:0',
+    pts: [[658, 198], [676, 178], [696, 168], [714, 186]],
+    width: 19,
+    peakH: 1.38,
+    noiseSeed: 733,
+    snowLine: 1.02,
+    palette: { foot: '#39526b', cliff: '#526e8a', top: '#7a9ab8', high: '#c3d6e8', snow: '#eef5fb' }
+  },
+  // 9d. 維提方亞黑泉盆地北／東緣低丘（凸顯黑泉盆地地形層次）
+  {
+    id: 'vitifania-basin-rim',
+    plateKey: 'vitifania:0',
+    pts: [[582, 286], [622, 294], [658, 304], [676, 336], [672, 372]],
+    width: 15,
+    peakH: 0.54,
+    noiseSeed: 941,
+    snowLine: 2.0,
+    palette: { foot: '#4f354d', cliff: '#6b4968', top: '#946d90', high: '#b894b4', snow: '#e6dce5' }
+  },
   // 10. 戰術低丘與邊境脊線（兩姑寺、尚旺脫、帝國東陸南緣）
   {
     id: 'lianggusi-mid-hills',
@@ -521,9 +574,15 @@ function computePlateRegionBounds(entry, hostBounds) {
   };
 }
 
-// 收集所有必須開鑿谷地避讓之城市／鐵路／資源／戰役（排除高山／懸崖地標）
-function collectClearanceFeatures(cities, railways, resources, battles) {
+// 收集所有必須開鑿谷地避讓之城市／鐵路／資源／戰役／河道（排除高山／懸崖地標）
+function collectClearanceFeatures(cities, railways, resources, battles, riverPoints = []) {
   const feats = [];
+  if (Array.isArray(riverPoints)) {
+    for (let i = 0; i < riverPoints.length; i += 2) {
+      const p = riverPoints[i];
+      if (p) feats.push({ x: p.x, y: p.y, r0: 2.4, r1: 6.6 });
+    }
+  }
   if (Array.isArray(cities)) {
     for (const c of cities) {
       if (!c?.coords || MOUNTAIN_CITY_IDS.has(c.id)) continue;
@@ -719,10 +778,10 @@ function appendContoursForTri(outSegs, ax, ay, az, bx, by, bz, cx, cy, cz, level
 /**
  * 依據板塊高度場建置連續雕塑三角網與軍事等高線（同時供 Node 冒煙測試與 Three.js 共用）
  */
-export function buildTerrainReliefClusters(nationPolygons, cities, railways, resources, battles) {
+export function buildTerrainReliefClusters(nationPolygons, cities, railways, resources, battles, riverPoints = []) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const byPlateDef = indexTerrainByPlate();
-  const clearanceFeats = collectClearanceFeatures(cities, railways, resources, battles);
+  const clearanceFeats = collectClearanceFeatures(cities, railways, resources, battles, riverPoints);
   const colorCache = buildPaletteCache();
 
   const group = new Group();

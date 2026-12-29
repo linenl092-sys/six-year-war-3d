@@ -104,6 +104,8 @@ import { findContainingPlateKey } from './state.js';
 import { getActiveTroopLabelsAtMonth } from './troopStrength.js';
 import { buildTerrainReliefClusters, getTerrainPlateBonus } from './terrainRelief.js';
 import { createWaterShaderLayer } from './waterShader.js';
+import { createBiomeTextures } from './biomeTexture.js';
+import { createRiversLayer, getAllRiverSamplePoints } from './rivers.js';
 
 // 預快取顏色常量，避免在 setMonth / animateScene 迴圈中重複分配
 const BASE_SLATE = new Color('#131b2c');
@@ -428,6 +430,7 @@ export class WarSandtableScene {
       territories: true,
       terrain: true,
       water: true,
+      rivers: true,
       arrows: true,
       cities: true,
       battles: true,
@@ -506,6 +509,9 @@ export class WarSandtableScene {
     this.cameraAnim = null;
     this.tourDrift = null;
     this.waterLayer = null;
+    this.biomeTextures = null;
+    this.riversLayer = null;
+    this.riversGroup = null;
     this.terrainRelief = null;
     this.terrainGroup = null;
     this.isOrbitDragging = false;
@@ -540,6 +546,7 @@ export class WarSandtableScene {
     this.initOccupationOverlay();
     this.initTerritories();
     this.initTerrainRelief();
+    this.initRivers();
     this.initFrontlines();
     this.initRailways();
     this.initDemonZones();
@@ -589,6 +596,7 @@ export class WarSandtableScene {
     this.boardGroup = new Group();
     this.territoryGroup = new Group();
     this.terrainGroup = new Group();
+    this.riversGroup = new Group();
     this.frontlineGroup = new Group();
     this.railwaysGroup = new Group();
     this.demonZonesGroup = new Group();
@@ -633,6 +641,7 @@ export class WarSandtableScene {
     this.scene.add(this.boardGroup);
     this.scene.add(this.territoryGroup);
     this.scene.add(this.terrainGroup);
+    this.scene.add(this.riversGroup);
     this.scene.add(this.frontlineGroup);
     this.scene.add(this.railwaysGroup);
     this.scene.add(this.demonZonesGroup);
@@ -811,13 +820,26 @@ export class WarSandtableScene {
         CITIES_DATA,
         PARSED_RAILWAYS,
         PARSED_RESOURCES,
-        PARSED_BATTLES
+        PARSED_BATTLES,
+        getAllRiverSamplePoints()
       );
       this.terrainGroup.add(this.terrainRelief.group);
       this.terrainGroup.visible = this.layers.terrain;
     } catch (err) {
       console.warn('[terrainRelief] 初始化失敗，略過微縮山脈：', err);
       this.terrainRelief = null;
+    }
+  }
+
+  initRivers() {
+    try {
+      this.riversLayer = createRiversLayer((pk, pt) => this.getTerrainSurfaceOffset(pk, pt));
+      this.riversLayer.updateHeights(this.platesByKey);
+      this.riversLayer.setVisible(this.layers.rivers && this.layers.territories);
+      this.riversGroup.add(this.riversLayer.group);
+    } catch (err) {
+      console.warn('[rivers] 初始化失敗，略過正史河川水系：', err);
+      this.riversLayer = null;
     }
   }
 
@@ -865,6 +887,15 @@ export class WarSandtableScene {
   }
 
   initTerritories() {
+    try {
+      this.biomeTextures = createBiomeTextures(NATION_POLYGONS);
+    } catch (err) {
+      console.warn('[biomeTexture] 初始化失敗，維持純色板塊：', err);
+      this.biomeTextures = null;
+    }
+    const worldW = MAP_WIDTH * MAP_SCALE;
+    const worldH = MAP_HEIGHT * MAP_SCALE;
+
     for (const [nationId, geo] of Object.entries(COUNTRIES_GEO)) {
       const polys = NATION_POLYGONS[nationId];
       const baseTopColor = nationId === 'lianggusi'
@@ -897,10 +928,26 @@ export class WarSandtableScene {
         });
         normalizeGeometryHeight(geometry);
 
+        // 寫入正規化世界 UV（與 overlayMesh 1:1 對齊）以套用平原生態地表肌理
+        if (this.biomeTextures && geometry.attributes?.position) {
+          const pAttr = geometry.attributes.position;
+          const uvArr = new Float32Array(pAttr.count * 2);
+          for (let vi = 0; vi < pAttr.count; vi++) {
+            const wx = pAttr.getX(vi);
+            const wz = pAttr.getZ(vi);
+            uvArr[vi * 2] = wx / worldW + 0.5;
+            uvArr[vi * 2 + 1] = 1 - (wz / worldH + 0.5);
+          }
+          geometry.setAttribute('uv', new BufferAttribute(uvArr, 2));
+        }
+
         const topMat = new MeshStandardMaterial({
           color: baseTopColor.clone(),
-          roughness: 0.62,
-          metalness: 0.26,
+          map: this.biomeTextures && this.layers.terrain ? this.biomeTextures.albedoMap : null,
+          bumpMap: this.biomeTextures && this.layers.terrain ? this.biomeTextures.bumpMap : null,
+          bumpScale: 0.06,
+          roughness: 0.68,
+          metalness: 0.18,
           emissive: new Color(0x000000),
           emissiveIntensity: 0
         });
@@ -3609,6 +3656,7 @@ export class WarSandtableScene {
     this.layers = { ...this.layers, ...nextLayers };
     this.territoryGroup.visible = this.layers.territories;
     if (this.terrainGroup) this.terrainGroup.visible = this.layers.terrain && this.layers.territories;
+    if (this.riversLayer) this.riversLayer.setVisible(this.layers.rivers && this.layers.territories);
     if (this.waterLayer) this.waterLayer.setVisible(this.layers.water);
     this.frontlineGroup.visible = this.layers.territories;
     this.railwaysGroup.visible = this.layers.railways;
@@ -3621,8 +3669,17 @@ export class WarSandtableScene {
     this.barsGroup.visible = this.layers.bars;
     this.popDotsGroup.visible = this.layers.popDots;
     if ('terrain' in nextLayers) {
+      if (this.biomeTextures) {
+        const useTex = Boolean(this.layers.terrain);
+        for (const p of this.plates) {
+          p.topMat.map = useTex ? this.biomeTextures.albedoMap : null;
+          p.topMat.bumpMap = useTex ? this.biomeTextures.bumpMap : null;
+          p.topMat.needsUpdate = true;
+        }
+      }
       this.updatePlateVisuals();
       this._popDotsHeightsDirty = true;
+      if (this.riversLayer) this.riversLayer.updateHeights(this.platesByKey);
       if (this._activeEastPts && this._activeWestPts) {
         this.updateFrontlineRibbons(this._activeEastPts, this._activeWestPts);
       }
@@ -6035,9 +6092,15 @@ export class WarSandtableScene {
       this._popDotsHeightsDirty = true;
     }
 
-    // 1b. 海峽 Shader 水波時間推進
+    // 1b. 海峽 Shader 水波與正史河川流動時間推進
     if (this.waterLayer && this.layers.water) {
       this.waterLayer.update(this.elapsed);
+    }
+    if (this.riversLayer && this.layers.rivers && this.layers.territories) {
+      this.riversLayer.updateTime(this.elapsed);
+      if (plateHeightsChanged) {
+        this.riversLayer.updateHeights(this.platesByKey);
+      }
     }
 
     // 1c. 高原／山脈微縮地貌貼合板塊高度（遊戲／戰棋模式微降高度保留棋子主視覺）
@@ -6462,6 +6525,8 @@ export class WarSandtableScene {
     dom.removeEventListener('pointercancel', this.onPointerCancel);
     dom.removeEventListener('pointerleave', this.onPointerLeave);
     this.waterLayer?.dispose();
+    this.riversLayer?.dispose();
+    this.biomeTextures?.dispose();
     this.terrainRelief?.dispose();
     this.controls.dispose();
     this.renderer.dispose();
