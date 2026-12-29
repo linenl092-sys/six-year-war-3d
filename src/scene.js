@@ -4162,6 +4162,12 @@ export class WarSandtableScene {
     cmdHalo.rotateX(-Math.PI / 2);
     const airfieldStrip = new BoxGeometry(0.95, 0.08, 0.28);
     const airfieldEdge = new BoxGeometry(0.95, 0.10, 0.05);
+    // v5.5 反空間抑制塔（青紫脈動環 + 塔尖）與佔領區合成兵工廠（琥珀工坊方塊）
+    const pylonMast = new CylinderGeometry(0.08, 0.18, 0.92, 6);
+    const pylonRing = new RingGeometry(0.92, 1.18, 24);
+    pylonRing.rotateX(-Math.PI / 2);
+    const foundryBase = new BoxGeometry(0.56, 0.34, 0.42);
+    const foundryStack = new CylinderGeometry(0.08, 0.10, 0.46, 8);
 
     this._wgSharedGeos = {
       cityOuter, cityInner, cityCore, cityHit,
@@ -4170,7 +4176,8 @@ export class WarSandtableScene {
       infBase, infBanner, trBase, trTurret, trBarrel, trWheel,
       airCrystal, airWing, airBase, shipHull, shipBow, shipBridge, shipMast,
       unsupRing, unsupDiamond, selRing, entrenchRing, supplyBead, salvoCore, unitHit, arcHead,
-      cmdCrown, cmdHalo, airfieldStrip, airfieldEdge
+      cmdCrown, cmdHalo, airfieldStrip, airfieldEdge,
+      pylonMast, pylonRing, foundryBase, foundryStack
     };
     return this._wgSharedGeos;
   }
@@ -4440,6 +4447,54 @@ export class WarSandtableScene {
       airfieldGroup.add(edgeR);
       group.add(airfieldGroup);
 
+      // v5.5 反空間抑制塔青紫光塔與庇護環
+      const pylonGroup = new Group();
+      pylonGroup.position.set(isOutpost ? -0.92 : -1.16, 0.1, 0.46);
+      pylonGroup.visible = false;
+      const pylonMat = new MeshBasicMaterial({
+        color: 0xa855f7,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: AdditiveBlending
+      });
+      const mast = new Mesh(g.pylonMast, pylonMat);
+      mast.position.y = 0.46;
+      mast.renderOrder = 11;
+      pylonGroup.add(mast);
+      const pylonRingMat = new MeshBasicMaterial({
+        color: 0xc084fc,
+        transparent: true,
+        opacity: 0.56,
+        side: DoubleSide,
+        depthWrite: false,
+        blending: AdditiveBlending
+      });
+      const pRing = new Mesh(g.pylonRing, pylonRingMat);
+      pRing.position.set(isOutpost ? 0.92 : 1.16, 0.05, -0.46);
+      pRing.renderOrder = 6;
+      pylonGroup.add(pRing);
+      group.add(pylonGroup);
+
+      // v5.5 佔領區合成兵工廠琥珀工坊標記
+      const foundryGroup = new Group();
+      foundryGroup.position.set(isOutpost ? 0.96 : 1.24, 0.1, -0.56);
+      foundryGroup.visible = false;
+      const foundryMat = new MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.65,
+        roughness: 0.35,
+        metalness: 0.65
+      });
+      const fBase = new Mesh(g.foundryBase, foundryMat);
+      fBase.position.y = 0.17;
+      foundryGroup.add(fBase);
+      const fStack = new Mesh(g.foundryStack, foundryMat);
+      fStack.position.set(0.16, 0.48, -0.06);
+      foundryGroup.add(fStack);
+      group.add(foundryGroup);
+
       const hitMesh = new Mesh(isOutpost ? g.outpostHit : g.cityHit, hitMat);
       const node = {
         id: c.id,
@@ -4456,6 +4511,10 @@ export class WarSandtableScene {
         sabGroup,
         airfieldGroup,
         afEdgeMat,
+        pylonGroup,
+        pylonRingMat,
+        pylonRingMesh: pRing,
+        foundryGroup,
         hitMesh,
         highlight: null,
         data: c
@@ -4930,6 +4989,12 @@ export class WarSandtableScene {
       if (node.airfieldGroup) {
         node.airfieldGroup.visible = Boolean(c.hasAirfield && !c.fogged);
       }
+      if (node.pylonGroup) {
+        node.pylonGroup.visible = Boolean(c.hasNullPylon && !c.fogged);
+      }
+      if (node.foundryGroup) {
+        node.foundryGroup.visible = Boolean(c.hasWarFoundry && !c.fogged);
+      }
     }
 
     // 60 條連線網與流動補給光珠（僅在歸屬、斷橋或補給流向變化時重建）
@@ -5045,6 +5110,11 @@ export class WarSandtableScene {
       }
       if (n.airfieldGroup?.visible && n.afEdgeMat) {
         n.afEdgeMat.opacity = 0.62 + Math.abs(Math.sin(this.elapsed * 3.0 + i)) * 0.36;
+      }
+      if (n.pylonGroup?.visible && n.pylonRingMat && n.pylonRingMesh) {
+        const pr = 1.0 + Math.sin(this.elapsed * 3.4 + i) * 0.10;
+        n.pylonRingMesh.scale.set(pr, 1, pr);
+        n.pylonRingMat.opacity = 0.42 + Math.abs(Math.sin(this.elapsed * 2.8 + i)) * 0.32;
       }
     }
 

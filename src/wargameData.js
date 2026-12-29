@@ -31,17 +31,136 @@ export const WG_COMMANDER_COST_CP = 15;
 export const WG_COMMANDER_WOUND_TURNS = 3;
 export const WG_AIRFIELD_RANGE_BONUS_KM = 100;
 
-export const WG_IMPERIAL_BAY_CITIES = ['osviren', 'heland', 'kalmo', 'molga', 'lorili'];
+export const WG_IMPERIAL_BAY_CITIES = ['osviren', 'heland', 'kalmo', 'molga', 'lorili', 'empire_northbay'];
 export const WG_STRAIT_305MM_PORTS = ['kalmo', 'lorili', 'osviren', 'heland'];
 export const WG_PLATEAU_REINFORCE_CITIES = ['sarato', 'klaiped', 'alka', 'talinga'];
 
-// v5.3.2 兩姑寺三代魔力穩定器單兵精銳化參數（不砍聯軍 IP；經真隨機多組 40 場 AI 對戰校準至 45%～55% 健康對抗區間）
+// v5.5 紫點密集區新增之 6 座聯軍陣地 ID（供 v53/v54 舊存檔向下相容自動補齊）
+export const WG_V55_NEW_CITY_IDS = new Set([
+  'nongpa_east',
+  'nongpa_north',
+  'hilotina_south',
+  'vitifania_valley',
+  'kalmo_ridge',
+  'empire_northbay'
+]);
+
+// v5.5 兩姑寺三代魔力穩定器單兵精銳化參數（搭配聯軍高 IP 與四代魔法倒數，經 50 場 AI 對戰校準）
 export const WG_REP_STABILIZER_BONUS = {
-  infantryAtk: 0.08,
-  trainAtk: 0.07,
-  airborneAtk: 0.05,
-  atkLossMult: 0.91
+  infantryAtk: 0.30,
+  trainAtk: 0.32,
+  airborneAtk: 0.28,
+  defBonus: 0.24,
+  atkLossMult: 0.70
 };
+
+// v5.5 陣營編制上限與兩姑寺持久戰反制工程常數
+export const WG_FACTION_BASE_UNIT_CAP = {
+  republic: 11,
+  coalition: 15
+};
+export const WG_WAR_FOUNDRY_CAP_BONUS = 2;
+export const WG_WAR_FOUNDRY_IP_BONUS = 8;
+export const WG_MAX_WAR_FOUNDRIES = 3;
+export const WG_MAX_NULL_PYLONS = 3;
+export const WG_NULL_PYLON_INSTANT_REDUCE = 10;
+export const WG_NULL_PYLON_RATE_REDUCE = 3;
+
+// v5.5 四代魔法逐回合威脅條常數（僅 grand_campaign 啟用）
+export const WG_MAGIC_BASE_RATE = 8; // 每回合基礎增長 %
+export const WG_MAGIC_KEY_CITIES = ['sofiavia', 'alka', 'osviren', 'sarato'];
+export const WG_MAGIC_KEY_CITY_INSTANT_REDUCE = 12;
+export const WG_MAGIC_KEY_CITY_RATE_REDUCE = 1.5;
+export const WG_MAGIC_STAGES = [
+  {
+    idx: 0,
+    min: 0,
+    max: 24,
+    id: 'dormant',
+    label: '潛伏研發',
+    color: '#38bdf8',
+    coaAtkBonus: 0,
+    repUnshieldedAtkPenalty: 0,
+    airRangePenaltyKm: 0,
+    overloadLoss: 0,
+    overloadFloor: 15,
+    foldCostDiscount: 0,
+    foldCdDiscount: 0,
+    desc: '四代魔法尚未成形，兩姑寺處於黃金閃擊窗口。'
+  },
+  {
+    idx: 1,
+    min: 25,
+    max: 49,
+    id: 'interference',
+    label: '空間擾動',
+    color: '#a855f7',
+    coaAtkBonus: 0.05,
+    repUnshieldedAtkPenalty: 0.05,
+    airRangePenaltyKm: 60,
+    overloadLoss: 0,
+    overloadFloor: 15,
+    foldCostDiscount: 5,
+    foldCdDiscount: 0,
+    desc: '聯軍攻 +5%、「折界震盪」-5 CP；兩姑寺未庇護空運 -60km、攻 -5%。'
+  },
+  {
+    idx: 2,
+    min: 50,
+    max: 74,
+    id: 'fielded',
+    label: '折界實戰',
+    color: '#f59e0b',
+    coaAtkBonus: 0.10,
+    repUnshieldedAtkPenalty: 0.10,
+    airRangePenaltyKm: 120,
+    overloadLoss: 6,
+    overloadFloor: 15,
+    foldCostDiscount: 10,
+    foldCdDiscount: 1,
+    desc: '聯軍攻 +10%、「折界震盪」-10 CP/CD-1；未庇護部隊每回合過載 -6（保底 15）、攻 -10%、空運 -120km。'
+  },
+  {
+    idx: 3,
+    min: 75,
+    max: 99,
+    id: 'critical',
+    label: '臨界威懾',
+    color: '#f97316',
+    coaAtkBonus: 0.18,
+    repUnshieldedAtkPenalty: 0.16,
+    airRangePenaltyKm: 160,
+    overloadLoss: 12,
+    overloadFloor: 10,
+    foldCostDiscount: 15,
+    foldCdDiscount: 1,
+    desc: '聯軍攻 +18%、「折界震盪」-15 CP/CD-1；未庇護部隊每回合過載 -12（保底 10）、攻 -16%、空運 -160km。'
+  },
+  {
+    idx: 4,
+    min: 100,
+    max: 100,
+    id: 'deterrence',
+    label: '全面四代威懾',
+    color: '#ef4444',
+    coaAtkBonus: 0.25,
+    repUnshieldedAtkPenalty: 0.22,
+    airRangePenaltyKm: 180,
+    overloadLoss: 18,
+    overloadFloor: 0,
+    foldCostDiscount: 15,
+    foldCdDiscount: 2,
+    desc: '聯軍攻 +25%、「折界震盪」-15 CP/CD-2；若兩姑寺無「反空間抑制塔」，連續 2 回合即敗北且過載可潰散！'
+  }
+];
+
+export function getMagicStageForThreat(threat) {
+  const val = Math.max(0, Math.min(100, Number(threat) || 0));
+  for (let i = WG_MAGIC_STAGES.length - 1; i >= 0; i--) {
+    if (val >= WG_MAGIC_STAGES[i].min) return WG_MAGIC_STAGES[i];
+  }
+  return WG_MAGIC_STAGES[0];
+}
 
 // v5.0 名將與高階術師指揮官（每方 4 位，共 8 位；維克多·蘭登副手為康拉德·萊曼少校）
 export const WG_COMMANDERS = {
@@ -153,7 +272,7 @@ export const WG_COMMANDER_LIST_BY_FACTION = {
   ]
 };
 
-// v5.0 輕量工兵建設（2 項實戰設施）
+// v5.5 輕量工兵建設（2 項通用設施 + 2 項兩姑寺持久戰反制工程）
 export const WG_ENGINEER_PROJECTS = [
   {
     id: 'repair_bridge',
@@ -170,6 +289,27 @@ export const WG_ENGINEER_PROJECTS = [
     icon: '✈',
     costIp: 30,
     desc: '指定己方有補給且未斷橋之非中立城市永久建設機場：解鎖徵召空運旅、起飛射程 +100 km 且免嚴冬縮程（失城損毀）。'
+  },
+  {
+    id: 'build_null_pylon',
+    name: '反空間抑制塔',
+    shortName: '空間抑制塔',
+    icon: '📡',
+    costIp: 40,
+    factionOnly: 'republic',
+    grandOnly: true,
+    maxCount: WG_MAX_NULL_PYLONS,
+    desc: `兩姑寺持久戰反制（上限 ${WG_MAX_NULL_PYLONS} 座）：建成即削四代威脅 -${WG_NULL_PYLON_INSTANT_REDUCE}%、每座降速 -${WG_NULL_PYLON_RATE_REDUCE}%/回合；鄰接 1 格免疫四代過載與折減，保有 ≥1 座即免疫 100% 即死敗北（失城損毀）。`
+  },
+  {
+    id: 'build_war_foundry',
+    name: '佔領區合成兵工廠',
+    shortName: '合成兵工廠',
+    icon: '⚙',
+    costIp: 35,
+    factionOnly: 'republic',
+    maxCount: WG_MAX_WAR_FOUNDRIES,
+    desc: `兩姑寺持久戰擴編（上限 ${WG_MAX_WAR_FOUNDRIES} 座，限建於攻陷之原聯軍城）：該城 +${WG_WAR_FOUNDRY_IP_BONUS} IP/回合、解鎖前線徵召樞紐、全軍編制上限 +${WG_WAR_FOUNDRY_CAP_BONUS}（失城損毀）。`
   }
 ];
 
@@ -284,7 +424,7 @@ export const WG_MODES = [
     tag: '上帝視角',
     playerFactions: [],
     accent: '#f59e0b',
-    desc: '全自動觀看兩姑寺三代精銳 AI 與反白族聯軍物量 AI 展開 35 節點全面兵推，支援 1×/2×/4× 變速、暫停與隨時中途接管任一陣營。'
+    desc: '全自動觀看兩姑寺三代精銳 AI 與反白族聯軍物量 AI 展開 41 節點全面兵推，支援 1×/2×/4× 變速、暫停與隨時中途接管任一陣營。'
   }
 ];
 
@@ -382,25 +522,26 @@ export const WG_UNIT_TYPE_LIST = [
 const _repInfPct = Math.round(WG_REP_STABILIZER_BONUS.infantryAtk * 100);
 const _repTrnPct = Math.round(WG_REP_STABILIZER_BONUS.trainAtk * 100);
 const _repAirPct = Math.round(WG_REP_STABILIZER_BONUS.airborneAtk * 100);
+const _repDefPct = Math.round(WG_REP_STABILIZER_BONUS.defBonus * 100);
 const _repLossPct = Math.round((1 - WG_REP_STABILIZER_BONUS.atkLossMult) * 100);
 
-// v4.5 / v5.1.1 非對稱陣營兵種命名與專屬特質
+// v4.5 / v5.5 非對稱陣營兵種命名與專屬特質
 export const WG_FACTION_UNIT_PROFILES = {
   republic: {
     infantry: {
       name: '穩定器步兵師',
       shortName: '穩定步兵',
-      trait: `三代穩定器火力壓制（攻 +${_repInfPct}%、攻損 -${_repLossPct}%）；山地／要塞防禦 +20%；可消耗行動「掘壕固守」(+25% 防禦)`
+      trait: `三代穩定器精銳（攻 +${_repInfPct}%、防 +${_repDefPct}%、攻損 -${_repLossPct}%）；山地／要塞防禦 +20%；可消耗行動「掘壕固守」(+25% 防禦)`
     },
     train: {
       name: '黑石裝甲突擊團',
       shortName: '黑石裝甲',
-      trait: `黑石裝甲穩控齊射（攻 +${_repTrnPct}%、攻損 -${_repLossPct}%）；己方鐵路連衝 2 格；閃擊穿插：進攻殲滅敵軍並奪城時，每回合至多免費再動 1 次！`
+      trait: `黑石裝甲穩控精銳（攻 +${_repTrnPct}%、防 +${_repDefPct}%、攻損 -${_repLossPct}%）；己方鐵路連衝 2 格；閃擊穿插：殲敵奪城可免費再動 1 次`
     },
     airborne: {
       name: '空運魔導旅',
       shortName: '空運魔導',
-      trait: `空運魔導突擊火力（攻 +${_repAirPct}%、攻損 -${_repLossPct}%）；600 km（嚴冬 420 km）無視地形空降；可空降破襲炸斷敵鐵路樞紐 2 回合`
+      trait: `空運魔導突擊精銳（攻 +${_repAirPct}%、防 +${_repDefPct}%、攻損 -${_repLossPct}%）；600 km（嚴冬 420 km）無視地形空降；可破襲炸斷鐵路 2 回合`
     },
     fleet: {
       name: '遠洋無畏艦隊',
@@ -638,7 +779,7 @@ const CITY_OVERRIDES = {
   },
   osviren: {
     initialOwner: 'coalition', terrain: 'harbor_fort',
-    baseIp: 6, resourceBonus: 0, isPort: true, isRecruitHub: true,
+    baseIp: 9, resourceBonus: 0, isPort: true, isRecruitHub: true,
     minefield: true, isUltimateObjective: true
   },
   heland: {
@@ -647,7 +788,7 @@ const CITY_OVERRIDES = {
   },
   molga: {
     initialOwner: 'coalition', terrain: 'urban',
-    baseIp: 2, resourceBonus: 3, resourceLabel: '西陸礦運港',
+    baseIp: 4, resourceBonus: 3, resourceLabel: '西陸礦運港',
     isPort: true, isRecruitHub: true
   },
   alka: {
@@ -660,7 +801,7 @@ const CITY_OVERRIDES = {
   },
   sarato: {
     initialOwner: 'coalition', terrain: 'urban',
-    baseIp: 8, resourceBonus: 0, isPort: true, isRecruitHub: true, isUltimateObjective: true
+    baseIp: 11, resourceBonus: 0, isPort: true, isRecruitHub: true, isUltimateObjective: true
   },
   kals: {
     initialOwner: 'coalition', terrain: 'mountain',
@@ -966,7 +1107,7 @@ export const WG_EXTRA_MAIN_CITIES = [
     initialOwner: 'coalition',
     neutral: false,
     terrain: 'urban',
-    baseIp: 2,
+    baseIp: 4,
     resourceBonus: 1,
     resourceLabel: '農帕軍械重工',
     cpBonus: 0,
@@ -994,7 +1135,7 @@ export const WG_EXTRA_MAIN_CITIES = [
     initialOwner: 'coalition',
     neutral: false,
     terrain: 'urban',
-    baseIp: 2,
+    baseIp: 4,
     resourceBonus: 0,
     resourceLabel: null,
     cpBonus: 0,
@@ -1034,6 +1175,175 @@ export const WG_EXTRA_MAIN_CITIES = [
     isUltimateObjective: false,
     landmarkTrait: null,
     desc: '農帕南部熱帶種植園與東南沿海經濟重心，連接薩拉托與南翼維羅特走廊。'
+  },
+  // v5.5 依 popDots 高密度紫點聚落帶增設之 6 座聯軍陣地（僅於 grand_campaign 啟用）
+  {
+    id: 'nongpa_east',
+    name: '東農帕河谷鎮',
+    fullName: '東農帕河谷鎮',
+    shortName: '東農帕',
+    badgeName: '東農帕',
+    outpostIcon: null,
+    nationId: 'nongpa',
+    nationName: COUNTRIES_GEO.nongpa?.shortName || '農帕',
+    coords: { x: 960, y: 392 },
+    isCapital: false,
+    isOutpost: false,
+    initialOwner: 'coalition',
+    neutral: false,
+    terrain: 'plains',
+    baseIp: 5,
+    resourceBonus: 2,
+    resourceLabel: '東岸糧倉兵站',
+    cpBonus: 0,
+    isPort: true,
+    isRecruitHub: true,
+    minefield: false,
+    isRepublicCore: false,
+    isRepublicObjective: false,
+    isUltimateObjective: false,
+    landmarkTrait: null,
+    desc: '農帕東岸河谷高密度聚落帶，提供充沛後備兵員與沿海補給產能。'
+  },
+  {
+    id: 'nongpa_north',
+    name: '北農帕兵工廠',
+    fullName: '北農帕兵工廠',
+    shortName: '北農帕',
+    badgeName: '北農帕',
+    outpostIcon: null,
+    nationId: 'nongpa',
+    nationName: COUNTRIES_GEO.nongpa?.shortName || '農帕',
+    coords: { x: 812, y: 236 },
+    isCapital: false,
+    isOutpost: false,
+    initialOwner: 'coalition',
+    neutral: false,
+    terrain: 'urban',
+    baseIp: 4,
+    resourceBonus: 2,
+    resourceLabel: '北原軍工帶',
+    cpBonus: 0,
+    isPort: false,
+    isRecruitHub: true,
+    minefield: false,
+    isRepublicCore: false,
+    isRepublicObjective: false,
+    isUltimateObjective: false,
+    landmarkTrait: null,
+    desc: '農帕北境平原聚落與軍械工廠帶，串連維亞特、克萊佩與塔林加鐵路動脈。'
+  },
+  {
+    id: 'hilotina_south',
+    name: '希洛南岸陣地',
+    fullName: '希洛南岸陣地',
+    shortName: '希南岸',
+    badgeName: '希南岸',
+    outpostIcon: null,
+    nationId: 'hilotina',
+    nationName: COUNTRIES_GEO.hilotina?.shortName || '希洛蒂納',
+    coords: { x: 574, y: 422 },
+    isCapital: false,
+    isOutpost: false,
+    initialOwner: 'coalition',
+    neutral: false,
+    terrain: 'urban',
+    baseIp: 4,
+    resourceBonus: 2,
+    resourceLabel: '南岸聚落徵兵區',
+    cpBonus: 0,
+    isPort: true,
+    isRecruitHub: true,
+    minefield: false,
+    isRepublicCore: false,
+    isRepublicObjective: false,
+    isUltimateObjective: false,
+    landmarkTrait: null,
+    desc: '希洛蒂納南部沿海人口密集走廊，支撐南翼反撲與側翼迂迴防線。'
+  },
+  {
+    id: 'vitifania_valley',
+    name: '維提東谷堡',
+    fullName: '維提東谷堡',
+    shortName: '維提東谷',
+    badgeName: '維提谷',
+    outpostIcon: null,
+    nationId: 'vitifania',
+    nationName: COUNTRIES_GEO.vitifania?.shortName || '維提方亞',
+    coords: { x: 648, y: 334 },
+    isCapital: false,
+    isOutpost: false,
+    initialOwner: 'coalition',
+    neutral: false,
+    terrain: 'highland_pass',
+    baseIp: 3,
+    resourceBonus: 2,
+    resourceLabel: '河谷聯軍兵站',
+    cpBonus: 0,
+    isPort: false,
+    isRecruitHub: true,
+    minefield: false,
+    isRepublicCore: false,
+    isRepublicObjective: false,
+    isUltimateObjective: false,
+    landmarkTrait: null,
+    desc: '維提方亞東側河谷聚落要衝，拱衛索菲維亞並扼守通往阿爾卡的高原鐵路。'
+  },
+  {
+    id: 'kalmo_ridge',
+    name: '卡爾莫東陵堡',
+    fullName: '卡爾莫東陵堡',
+    shortName: '卡東陵',
+    badgeName: '卡東陵',
+    outpostIcon: null,
+    nationId: 'empire',
+    nationName: COUNTRIES_GEO.empire?.shortName || '染柒帝國',
+    coords: { x: 351, y: 450 },
+    isCapital: false,
+    isOutpost: false,
+    initialOwner: 'coalition',
+    neutral: false,
+    terrain: 'highland_pass',
+    baseIp: 3,
+    resourceBonus: 1,
+    resourceLabel: '西線聚落堡壘',
+    cpBonus: 0,
+    isPort: false,
+    isRecruitHub: true,
+    minefield: false,
+    isRepublicCore: false,
+    isRepublicObjective: false,
+    isUltimateObjective: false,
+    landmarkTrait: null,
+    desc: '染柒帝國東領人口聚落防線，位於德雷瓦與卡爾莫之間，加深西線鐵路縱深。'
+  },
+  {
+    id: 'empire_northbay',
+    name: '北灣軍港鎮',
+    fullName: '北灣軍港鎮',
+    shortName: '北灣港',
+    badgeName: '北灣港',
+    outpostIcon: null,
+    nationId: 'empire',
+    nationName: COUNTRIES_GEO.empire?.shortName || '染柒帝國',
+    coords: { x: 291, y: 232 },
+    isCapital: false,
+    isOutpost: false,
+    initialOwner: 'coalition',
+    neutral: false,
+    terrain: 'urban',
+    baseIp: 4,
+    resourceBonus: 2,
+    resourceLabel: '帝國北岸船廠',
+    cpBonus: 0,
+    isPort: true,
+    isRecruitHub: true,
+    minefield: false,
+    isRepublicCore: false,
+    isRepublicObjective: false,
+    isUltimateObjective: false,
+    landmarkTrait: null,
+    desc: '染柒帝國西陸北灣重鎮與造船基地，支撐皇家艦隊後勤與帝都北翼防禦。'
   }
 ];
 
@@ -1126,7 +1436,40 @@ const RAW_EDGES = [
   { a: 'kalmo', b: 'malvi', type: 'sea', supplyStrait: false },
   { a: 'kalmo', b: 'sarato', type: 'sea', supplyStrait: false },
   { a: 'sewan', b: 'malvi', type: 'sea', supplyStrait: false },
-  { a: 'kolen', b: 'malvi', type: 'sea', supplyStrait: false }
+  { a: 'kolen', b: 'malvi', type: 'sea', supplyStrait: false },
+
+  // v5.5 新增 6 座紫點密集區聯軍陣地拓撲連線
+  { a: 'nongpa_east', b: 'kolen', type: 'rail', label: '東農帕沿海鐵路' },
+  { a: 'nongpa_east', b: 'sarato', type: 'land' },
+  { a: 'nongpa_east', b: 'cadis', type: 'land' },
+  { a: 'nongpa_east', b: 'kolen', type: 'sea', supplyStrait: true },
+  { a: 'nongpa_east', b: 'cadis', type: 'sea', supplyStrait: true },
+
+  { a: 'nongpa_north', b: 'vyat', type: 'rail', label: '北農帕軍工幹線' },
+  { a: 'nongpa_north', b: 'talinga', type: 'rail', label: '北原兵工支線' },
+  { a: 'nongpa_north', b: 'klaiped', type: 'land' },
+  { a: 'nongpa_north', b: 'kals', type: 'land' },
+
+  { a: 'hilotina_south', b: 'alvia', type: 'land' },
+  { a: 'hilotina_south', b: 'op_wind_pass', type: 'land' },
+  { a: 'hilotina_south', b: 'sofiavia', type: 'land' },
+  { a: 'hilotina_south', b: 'sewan', type: 'land' },
+  { a: 'hilotina_south', b: 'sewan', type: 'sea', supplyStrait: false },
+  { a: 'hilotina_south', b: 'lorili', type: 'sea', supplyStrait: false },
+
+  { a: 'vitifania_valley', b: 'sofiavia', type: 'rail', label: '維提東谷鐵路' },
+  { a: 'vitifania_valley', b: 'alka', type: 'rail', label: '東谷高原鐵路' },
+  { a: 'vitifania_valley', b: 'op_rilef_granary', type: 'land' },
+  { a: 'vitifania_valley', b: 'sewan', type: 'land' },
+
+  { a: 'kalmo_ridge', b: 'dreva', type: 'rail', label: '西線東陵鐵路' },
+  { a: 'kalmo_ridge', b: 'kalmo', type: 'rail', label: '卡東陵支線' },
+  { a: 'kalmo_ridge', b: 'lorili', type: 'land' },
+
+  { a: 'empire_northbay', b: 'molga', type: 'land' },
+  { a: 'empire_northbay', b: 'osviren', type: 'land' },
+  { a: 'empire_northbay', b: 'molga', type: 'sea', supplyStrait: true },
+  { a: 'empire_northbay', b: 'osviren', type: 'sea', supplyStrait: true }
 ];
 
 export const WG_EDGES = RAW_EDGES.map((e, idx) => {
@@ -1209,8 +1552,8 @@ export const WG_REPUBLIC_OBJECTIVES = ['oslaiwen', 'alvia', 'sefir', 'sofiavia',
 export const WG_ULTIMATE_OBJECTIVES = [...WG_REPUBLIC_OBJECTIVES, 'osviren', 'sarato'];
 
 export const WG_INITIAL_IP = {
-  republic: 75,
-  coalition: 25
+  republic: 90,
+  coalition: 35
 };
 
 // 開局部署（每城最多 1 支主力棋子）
@@ -1221,7 +1564,7 @@ export const WG_INITIAL_UNITS = [
   { faction: 'republic', type: 'infantry', cityId: 'op_west_isthmus', strength: 70, entrenched: true, name: '西線地峽守備師' },
   { faction: 'republic', type: 'infantry', cityId: 'op_whitewater', strength: 65, entrenched: true, name: '白水界河先遣師' },
 
-  // 反白族聯軍：11 支分散佈防（帝國西線＋高原東線＋帝都灣艦隊；洛厘里開局留空防）
+  // 反白族聯軍：14 支分散佈防（帝國西線＋高原東線＋帝都灣艦隊＋紫點密集區新陣地駐軍）
   { faction: 'coalition', type: 'infantry', cityId: 'oslaiwen', strength: 42, name: '黎萊弗守備師' },
   { faction: 'coalition', type: 'infantry', cityId: 'alvia', strength: 65, name: '阿爾維亞翼族師' },
   { faction: 'coalition', type: 'infantry', cityId: 'sefir', strength: 70, name: '塞菲爾空防旅' },
@@ -1232,5 +1575,8 @@ export const WG_INITIAL_UNITS = [
   { faction: 'coalition', type: 'fleet', cityId: 'osviren', strength: 100, name: '皇家近衛鐵甲艦隊' },
   { faction: 'coalition', type: 'infantry', cityId: 'alka', strength: 75, name: '阿爾卡高原師' },
   { faction: 'coalition', type: 'train', cityId: 'sarato', strength: 95, name: '薩拉托高原裝甲團' },
-  { faction: 'coalition', type: 'infantry', cityId: 'vyat', strength: 60, name: '西俄凍土步兵師' }
+  { faction: 'coalition', type: 'infantry', cityId: 'vyat', strength: 60, name: '西俄凍土步兵師' },
+  { faction: 'coalition', type: 'infantry', cityId: 'hilotina_south', strength: 65, name: '希南岸守備師' },
+  { faction: 'coalition', type: 'infantry', cityId: 'vitifania_valley', strength: 60, name: '維提東谷駐防營' },
+  { faction: 'coalition', type: 'infantry', cityId: 'nongpa_east', strength: 65, name: '東農帕後備步兵師' }
 ];

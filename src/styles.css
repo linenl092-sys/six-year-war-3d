@@ -7905,6 +7905,51 @@ body.wargame-mode-active #hud-controls {
   cursor: not-allowed;
 }
 
+/* v5.5 四代魔法威脅條與兩姑寺持久戰反制設施 */
+.wg-magic-stat {
+  min-width: 96px;
+}
+
+.wg-magic-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.wg-magic-bar > i {
+  display: block;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.wg-magic-stat.stage-3,
+.wg-magic-stat.stage-4 {
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.22);
+}
+
+.wg-magic-shield {
+  color: #c4b5fd;
+  font-weight: 700;
+}
+
+.wg-cb-pylon {
+  color: #d8b4fe;
+  font-size: 9.5px;
+}
+
+.wg-cb-foundry {
+  color: #fcd34d;
+  font-size: 9.5px;
+}
+
+.wg-eng-grid.wg-eng-count-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 /* 筆電 1280×720 無重疊響應式調整 */
 @media (max-width: 1360px) {
   .wg-topbar {
@@ -7947,7 +7992,8 @@ body.wargame-mode-active #hud-controls {
   .wg-power-label { flex: none; }
   .wg-recruit-grid,
   .wg-power-grid,
-  .wg-cmd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wg-cmd-grid,
+  .wg-eng-grid.wg-eng-count-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wg-eng-grid { grid-template-columns: 1fr; }
   .wg-mode-grid { grid-template-columns: 1fr; }
   .wg-resume-banner { flex-direction: column; align-items: stretch; }

@@ -42,7 +42,21 @@ import {
   WG_IMPERIAL_BAY_CITIES,
   WG_STRAIT_305MM_PORTS,
   WG_PLATEAU_REINFORCE_CITIES,
+  WG_V55_NEW_CITY_IDS,
   WG_REP_STABILIZER_BONUS,
+  WG_FACTION_BASE_UNIT_CAP,
+  WG_WAR_FOUNDRY_CAP_BONUS,
+  WG_WAR_FOUNDRY_IP_BONUS,
+  WG_MAX_WAR_FOUNDRIES,
+  WG_MAX_NULL_PYLONS,
+  WG_NULL_PYLON_INSTANT_REDUCE,
+  WG_NULL_PYLON_RATE_REDUCE,
+  WG_MAGIC_BASE_RATE,
+  WG_MAGIC_KEY_CITIES,
+  WG_MAGIC_KEY_CITY_INSTANT_REDUCE,
+  WG_MAGIC_KEY_CITY_RATE_REDUCE,
+  WG_MAGIC_STAGES,
+  getMagicStageForThreat,
   WG_TACTICAL_POWERS,
   WG_POWER_BY_ID,
   getSeasonForTurn,
@@ -57,14 +71,14 @@ import {
   getScenarioActiveCitySet
 } from './wargameScenarios.js';
 
-const AI_MAX_UNITS = 12;
-const AI_MAX_STEPS = 40;
+const AI_MAX_UNITS = 15;
+const AI_MAX_STEPS = 45;
 const MAX_LOGS = 60;
 const MAX_SAVE_LOGS = 50;
 const MAX_SAVE_SNAPSHOTS = 80;
 const MAX_UNDO_STEPS = 15;
 
-export const WARGAME_SAVE_VERSION = 54;
+export const WARGAME_SAVE_VERSION = 55;
 export const WARGAME_SAVE_STORAGE_KEY = 'sixYearWar_wargameSave_v53';
 
 function getDefaultStorage() {
@@ -134,7 +148,7 @@ export function getWargameSaveSummary(raw) {
   if (
     !raw ||
     typeof raw !== 'object' ||
-    (raw.version !== 53 && raw.version !== WARGAME_SAVE_VERSION) ||
+    (raw.version !== 53 && raw.version !== 54 && raw.version !== WARGAME_SAVE_VERSION) ||
     !WG_MODE_BY_ID[raw.mode] ||
     !isValidFactionId(raw.activeFaction) ||
     !Number.isFinite(raw.turn) ||
@@ -318,12 +332,17 @@ export class WargameEngine {
       },
       commanders,
       airfields: {},
+      nullPylons: {},
+      warFoundries: {},
       fortBreachedCities: {},
       ambushCities: {},
       blockadeTurns: {
         republic: 0,
         coalition: 0
       },
+      magicThreat: 0,
+      magicMaxStreak: 0,
+      magicDisruptedCities: {},
       cityOwners,
       sabotageTurns,
       mineClearedTurns,
@@ -599,6 +618,131 @@ export class WargameEngine {
     return Boolean(this.state.airfields?.[cityId]);
   }
 
+  // ==================== v5.5 四代魔法威脅條與兩姑寺持久戰工程查詢 ====================
+
+  isMagicThreatEnabled() {
+    return this.state?.scenarioId === 'grand_campaign';
+  }
+
+  hasNullPylon(cityId) {
+    return this.state?.nullPylons?.[cityId] === 'republic';
+  }
+
+  hasWarFoundry(cityId) {
+    return this.state?.warFoundries?.[cityId] === 'republic';
+  }
+
+  getNullPylonCount() {
+    let cnt = 0;
+    for (const [cid, owner] of Object.entries(this.state?.nullPylons || {})) {
+      if (owner === 'republic' && this.state?.cityOwners?.[cid] === 'republic' && this.isCityActive(cid)) {
+        cnt++;
+      }
+    }
+    return cnt;
+  }
+
+  getWarFoundryCount() {
+    let cnt = 0;
+    for (const [cid, owner] of Object.entries(this.state?.warFoundries || {})) {
+      if (owner === 'republic' && this.state?.cityOwners?.[cid] === 'republic' && this.isCityActive(cid)) {
+        cnt++;
+      }
+    }
+    return cnt;
+  }
+
+  isCityProtectedByNullPylon(cityId) {
+    if (!cityId || !this.isCityActive(cityId)) return false;
+    if (this.hasNullPylon(cityId) && this.state.cityOwners[cityId] === 'republic' && !this.isCitySabotaged(cityId)) {
+      return true;
+    }
+    const adj = WG_ADJ[cityId] || [];
+    for (const edge of adj) {
+      if (edge.type === 'sea') continue;
+      const nb = edge.to;
+      if (
+        this.isCityActive(nb) &&
+        this.hasNullPylon(nb) &&
+        this.state.cityOwners[nb] === 'republic' &&
+        !this.isCitySabotaged(nb)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getFactionUnitCap(faction) {
+    const base = WG_FACTION_BASE_UNIT_CAP[faction] ?? 12;
+    if (faction === 'republic') {
+      return base + this.getWarFoundryCount() * WG_WAR_FOUNDRY_CAP_BONUS;
+    }
+    return base;
+  }
+
+  getMagicThreatInfo() {
+    const enabled = this.isMagicThreatEnabled();
+    const threat = enabled ? clamp(Math.round((Number(this.state?.magicThreat) || 0) * 10) / 10, 0, 100) : 0;
+    const stage = getMagicStageForThreat(threat);
+    const keyCitiesHeld = enabled
+      ? WG_MAGIC_KEY_CITIES.filter((cid) => this.state?.cityOwners?.[cid] === 'republic').length
+      : 0;
+    const keyCityReduction = keyCitiesHeld * WG_MAGIC_KEY_CITY_RATE_REDUCE;
+    const nullPylonCount = this.getNullPylonCount();
+    const pylonReduction = nullPylonCount * WG_NULL_PYLON_RATE_REDUCE;
+    const netDelta = enabled
+      ? Math.max(0, Math.round((WG_MAGIC_BASE_RATE - keyCityReduction - pylonReduction) * 10) / 10)
+      : 0;
+    return {
+      enabled,
+      threat,
+      stageIdx: stage.idx,
+      stage,
+      baseRate: WG_MAGIC_BASE_RATE,
+      keyCitiesHeld,
+      keyCityReduction,
+      nullPylonCount,
+      pylonReduction,
+      netDelta,
+      immuneToDeterrence: nullPylonCount >= 1,
+      maxStreak: Math.max(0, Math.floor(Number(this.state?.magicMaxStreak) || 0))
+    };
+  }
+
+  _handleCityStructureLossAndMagic(targetCityId, newOwner) {
+    const city = WG_CITY_BY_ID[targetCityId];
+    if (!city) return;
+    if (this.hasAirfield(targetCityId)) {
+      delete this.state.airfields[targetCityId];
+      this.addLog(newOwner, `✈ 【${city.shortName}】之前進野戰機場在易手時損毀。`, 'warn');
+    }
+    if (this.state.nullPylons?.[targetCityId] && newOwner !== 'republic') {
+      delete this.state.nullPylons[targetCityId];
+      this.addLog(newOwner, `📡 【${city.shortName}】之反空間抑制塔在失守時遭到摧毀！`, 'warn');
+    }
+    if (this.state.warFoundries?.[targetCityId] && newOwner !== 'republic') {
+      delete this.state.warFoundries[targetCityId];
+      this.addLog(newOwner, `⚙ 【${city.shortName}】之佔領區合成兵工廠在失守時遭到摧毀！`, 'warn');
+    }
+    if (
+      newOwner === 'republic' &&
+      this.isMagicThreatEnabled() &&
+      WG_MAGIC_KEY_CITIES.includes(targetCityId) &&
+      !this.state.magicDisruptedCities?.[targetCityId]
+    ) {
+      if (!this.state.magicDisruptedCities) this.state.magicDisruptedCities = {};
+      this.state.magicDisruptedCities[targetCityId] = true;
+      const before = this.state.magicThreat || 0;
+      this.state.magicThreat = clamp(before - WG_MAGIC_KEY_CITY_INSTANT_REDUCE, 0, 100);
+      this.addLog(
+        'republic',
+        `🔮 奪佔魔法重鎮【${city.shortName}】！聯軍四代研發遭受重創（威脅 -${WG_MAGIC_KEY_CITY_INSTANT_REDUCE}%，增速永久 -${WG_MAGIC_KEY_CITY_RATE_REDUCE}%/回合）。`,
+        'good'
+      );
+    }
+  }
+
   getViewingFaction(overrideFaction = null) {
     if (overrideFaction === 'all' || overrideFaction === 'republic' || overrideFaction === 'coalition') {
       return overrideFaction;
@@ -629,15 +773,26 @@ export class WargameEngine {
       : WG_AIRBORNE_RANGE_KM;
     const afBonus = hasAf ? WG_AIRFIELD_RANGE_BONUS_KM : 0;
     const victorBonus = (unit.type === 'airborne' && unit.commanderId === 'cmd_victor') ? 120 : 0;
-    return base + afBonus + victorBonus;
+    let magicPenalty = 0;
+    if (
+      unit.faction === 'republic' &&
+      this.isMagicThreatEnabled() &&
+      !this.isCityProtectedByNullPylon(unit.cityId)
+    ) {
+      magicPenalty = this.getMagicThreatInfo().stage.airRangePenaltyKm || 0;
+    }
+    return Math.max(320, base + afBonus + victorBonus - magicPenalty);
   }
 
   getEffectivePowerCost(powerId, faction = this.state.activeFaction) {
     const power = WG_POWER_BY_ID[powerId];
     if (!power) return 0;
     let cost = power.cost;
-    if (powerId === 'fold_one_shock' && faction === 'coalition' && this.isCommanderActiveOnField('cmd_lynn')) {
-      cost = Math.max(0, cost - 10);
+    if (powerId === 'fold_one_shock' && faction === 'coalition') {
+      if (this.isCommanderActiveOnField('cmd_lynn')) cost = Math.max(0, cost - 10);
+      if (this.isMagicThreatEnabled()) {
+        cost = Math.max(15, cost - (this.getMagicThreatInfo().stage.foldCostDiscount || 0));
+      }
     }
     return cost;
   }
@@ -646,8 +801,11 @@ export class WargameEngine {
     const power = WG_POWER_BY_ID[powerId];
     if (!power) return 0;
     let cd = power.cooldown || 0;
-    if (powerId === 'fold_one_shock' && faction === 'coalition' && this.isCommanderActiveOnField('cmd_lynn')) {
-      cd = Math.max(0, cd - 1);
+    if (powerId === 'fold_one_shock' && faction === 'coalition') {
+      if (this.isCommanderActiveOnField('cmd_lynn')) cd = Math.max(0, cd - 1);
+      if (this.isMagicThreatEnabled()) {
+        cd = Math.max(1, cd - (this.getMagicThreatInfo().stage.foldCdDiscount || 0));
+      }
     }
     return cd;
   }
@@ -815,6 +973,35 @@ export class WargameEngine {
         ))
         .map((c) => ({ cityId: c.id, label: c.shortName }));
     }
+    if (projectId === 'build_null_pylon') {
+      if (faction !== 'republic' || !this.isMagicThreatEnabled() || this.getNullPylonCount() >= WG_MAX_NULL_PYLONS) {
+        return [];
+      }
+      return activeCities
+        .filter((c) => (
+          !c.neutral &&
+          this.state.cityOwners[c.id] === 'republic' &&
+          !this.isCitySabotaged(c.id) &&
+          Boolean(this.getCitySupplyState(c.id, 'republic')) &&
+          !this.hasNullPylon(c.id)
+        ))
+        .map((c) => ({ cityId: c.id, label: c.shortName }));
+    }
+    if (projectId === 'build_war_foundry') {
+      if (faction !== 'republic' || this.getWarFoundryCount() >= WG_MAX_WAR_FOUNDRIES) {
+        return [];
+      }
+      return activeCities
+        .filter((c) => (
+          !c.neutral &&
+          c.initialOwner === 'coalition' &&
+          this.state.cityOwners[c.id] === 'republic' &&
+          !this.isCitySabotaged(c.id) &&
+          Boolean(this.getCitySupplyState(c.id, 'republic')) &&
+          !this.hasWarFoundry(c.id)
+        ))
+        .map((c) => ({ cityId: c.id, label: c.shortName }));
+    }
     return [];
   }
 
@@ -823,6 +1010,18 @@ export class WargameEngine {
     const proj = WG_ENGINEER_BY_ID[projectId];
     if (!proj) return { ok: false, reason: '未知工兵項目' };
     if (faction !== this.state.activeFaction) return { ok: false, reason: '非當前行動陣營' };
+    if (proj.factionOnly && proj.factionOnly !== faction) {
+      return { ok: false, reason: '此工程為兩姑寺專屬反制建設' };
+    }
+    if (proj.grandOnly && !this.isMagicThreatEnabled()) {
+      return { ok: false, reason: '僅於全面戰役啟用四代魔法威脅時需建造' };
+    }
+    if (projectId === 'build_null_pylon' && this.getNullPylonCount() >= WG_MAX_NULL_PYLONS) {
+      return { ok: false, reason: `反空間抑制塔已達上限（${WG_MAX_NULL_PYLONS} 座）` };
+    }
+    if (projectId === 'build_war_foundry' && this.getWarFoundryCount() >= WG_MAX_WAR_FOUNDRIES) {
+      return { ok: false, reason: `佔領區合成兵工廠已達上限（${WG_MAX_WAR_FOUNDRIES} 座）` };
+    }
     if ((this.state.ip[faction] || 0) < proj.costIp) {
       return { ok: false, reason: `軍工 IP 不足（需 ${proj.costIp} IP）` };
     }
@@ -830,20 +1029,16 @@ export class WargameEngine {
     if (cityId) {
       const hit = targets.find((t) => t.cityId === cityId);
       if (!hit) {
-        return {
-          ok: false,
-          reason: projectId === 'repair_bridge'
-            ? '僅可搶修己方處於斷橋狀態的城市'
-            : '須為己方有補給、未斷橋且尚未建設機場的非中立城市'
-        };
+        if (projectId === 'repair_bridge') return { ok: false, reason: '僅可搶修己方處於斷橋狀態的城市' };
+        if (projectId === 'build_war_foundry') return { ok: false, reason: '須為攻陷之原聯軍城池／據點、有補給且未斷橋' };
+        return { ok: false, reason: '須為己方有補給、未斷橋且尚未建設的城池' };
       }
       return { ok: true, project: proj };
     }
     if (targets.length === 0) {
-      return {
-        ok: false,
-        reason: projectId === 'repair_bridge' ? '目前無斷橋城池需要搶修' : '目前無符合條件之機場擴建城'
-      };
+      if (projectId === 'repair_bridge') return { ok: false, reason: '目前無斷橋城池需要搶修' };
+      if (projectId === 'build_war_foundry') return { ok: false, reason: '尚無可擴建的已攻陷聯軍城池' };
+      return { ok: false, reason: '目前無符合條件之建設城池' };
     }
     return { ok: true, project: proj, targets };
   }
@@ -885,6 +1080,46 @@ export class WargameEngine {
         toCityId: cityId,
         label: '✈ 野戰機場落成',
         tone: 'cyan',
+        sound: 'stamp'
+      };
+    }
+
+    if (projectId === 'build_null_pylon') {
+      if (!this.state.nullPylons) this.state.nullPylons = {};
+      this.state.nullPylons[cityId] = faction;
+      this.state.magicThreat = clamp((this.state.magicThreat || 0) - WG_NULL_PYLON_INSTANT_REDUCE, 0, 100);
+      this.state.magicMaxStreak = 0;
+      this.addLog(
+        faction,
+        `📡 於【${city.shortName}】建成反空間抑制塔（-${proj.costIp} IP）！四代威脅 -${WG_NULL_PYLON_INSTANT_REDUCE}%、增速 -${WG_NULL_PYLON_RATE_REDUCE}%/回合，鄰接 1 格免疫過載與折減。`,
+        'good'
+      );
+      return {
+        ok: true,
+        kind: 'engineer',
+        projectId,
+        toCityId: cityId,
+        label: '📡 抑制塔啟動',
+        tone: 'cyan',
+        sound: 'stamp'
+      };
+    }
+
+    if (projectId === 'build_war_foundry') {
+      if (!this.state.warFoundries) this.state.warFoundries = {};
+      this.state.warFoundries[cityId] = faction;
+      this.addLog(
+        faction,
+        `⚙ 於【${city.shortName}】建成佔領區合成兵工廠（-${proj.costIp} IP）！該城 +${WG_WAR_FOUNDRY_IP_BONUS} IP/回合、解鎖前線徵召，全軍編制上限提升至 ${this.getFactionUnitCap('republic')}。`,
+        'good'
+      );
+      return {
+        ok: true,
+        kind: 'engineer',
+        projectId,
+        toCityId: cityId,
+        label: '⚙ 兵工廠投產',
+        tone: 'amber',
         sound: 'stamp'
       };
     }
@@ -1041,7 +1276,10 @@ export class WargameEngine {
     if (!this.isCityActive(cityId)) return 0;
     const c = WG_CITY_BY_ID[cityId];
     if (!c || c.neutral) return 0;
-    const raw = c.baseIp + (c.resourceBonus || 0);
+    const foundryBonus = (this.hasWarFoundry(cityId) && this.state.cityOwners[cityId] === 'republic')
+      ? WG_WAR_FOUNDRY_IP_BONUS
+      : 0;
+    const raw = c.baseIp + (c.resourceBonus || 0) + foundryBonus;
     return this.isCitySabotaged(cityId) ? Math.max(1, Math.floor(raw * 0.5)) : raw;
   }
 
@@ -1393,12 +1631,16 @@ export class WargameEngine {
       modifiers.push({ label: '盛夏決戰窗口', value: '+10%', tone: 'good' });
     }
 
-    // 1.4 非對稱陣營兵種特質（v5.1.1 兩姑寺三代魔力穩定器單兵精銳化）
+    // 1.4 非對稱陣營兵種特質（v5.5 兩姑寺三代穩定器精銳化 + 四代魔法動態干擾與抑制塔庇護）
+    const magicInfo = this.getMagicThreatInfo();
+    const atkShielded = atk.faction === 'republic' && (this.isCityProtectedByNullPylon(atk.cityId) || this.isCityProtectedByNullPylon(targetCityId));
+    const defShielded = def.faction === 'republic' && this.isCityProtectedByNullPylon(def.cityId);
+
     if (atk.faction === 'republic') {
       if (atk.type === 'infantry') {
         const b = WG_REP_STABILIZER_BONUS.infantryAtk;
         atkMult *= (1 + b);
-        modifiers.push({ label: '穩定器步兵師火力壓制', value: `+${Math.round(b * 100)}%`, tone: 'good' });
+        modifiers.push({ label: '穩定器步兵師精銳火力', value: `+${Math.round(b * 100)}%`, tone: 'good' });
       } else if (atk.type === 'train') {
         const b = WG_REP_STABILIZER_BONUS.trainAtk;
         atkMult *= (1 + b);
@@ -1413,6 +1655,30 @@ export class WargameEngine {
         atkLossMult *= lm;
         modifiers.push({ label: '三代魔力穩定器代差', value: `攻損 -${Math.round((1 - lm) * 100)}%`, tone: 'good' });
       }
+      if (magicInfo.enabled && magicInfo.stage.repUnshieldedAtkPenalty > 0) {
+        if (atkShielded) {
+          modifiers.push({ label: '📡 反空間抑制塔庇護', value: '免疫四代干擾', tone: 'good' });
+        } else {
+          const p = magicInfo.stage.repUnshieldedAtkPenalty;
+          atkMult *= (1 - p);
+          modifiers.push({ label: `🔮 四代空間擾動（${magicInfo.stage.label}）`, value: `-${Math.round(p * 100)}%`, tone: 'bad' });
+        }
+      }
+    }
+    if (def.faction === 'republic' && def.type !== 'fleet') {
+      const db = WG_REP_STABILIZER_BONUS.defBonus || 0;
+      if (db > 0) {
+        defMult *= (1 + db);
+        modifiers.push({ label: '三代穩定器精銳防禦', value: `+${Math.round(db * 100)}%`, tone: 'good' });
+      }
+      if (magicInfo.enabled && magicInfo.stage.repUnshieldedAtkPenalty > 0 && defShielded) {
+        modifiers.push({ label: '📡 反空間抑制塔庇護', value: '免疫四代過載', tone: 'good' });
+      }
+    }
+    if (atk.faction === 'coalition' && magicInfo.enabled && magicInfo.stage.coaAtkBonus > 0) {
+      const cb = magicInfo.stage.coaAtkBonus;
+      atkMult *= (1 + cb);
+      modifiers.push({ label: `🔮 四代魔法加持（${magicInfo.stage.label}）`, value: `+${Math.round(cb * 100)}%`, tone: 'good' });
     }
     if (def.faction === 'coalition' && def.type === 'infantry') {
       defMult *= 1.10;
@@ -1772,17 +2038,27 @@ export class WargameEngine {
     if (!uDef || !city) return { ok: false, reason: '無效的城池或兵種' };
     if (city.neutral) return { ok: false, reason: '維倫丹為武裝中立緩衝區' };
     if (this.state.cityOwners[cityId] !== faction) return { ok: false, reason: '非己方控制城市' };
+    const hasFoundry = faction === 'republic' && this.hasWarFoundry(cityId);
     if (city.isOutpost) {
-      if (!(unitType === 'airborne' && this.hasAirfield(cityId))) {
-        return { ok: false, reason: '野戰據點不可徵兵，僅能於建成前進野戰機場後編組空運旅' };
+      if (!(unitType === 'airborne' && this.hasAirfield(cityId)) && !hasFoundry) {
+        return { ok: false, reason: '野戰據點不可徵兵，需建野戰機場（空運）或合成兵工廠（陸軍）' };
       }
-    } else if (!city.isRecruitHub && !(unitType === 'airborne' && this.hasAirfield(cityId))) {
-      return { ok: false, reason: '非徵兵核心樞紐（擴建野戰機場可徵召空運旅）' };
+    } else if (!city.isRecruitHub && !(unitType === 'airborne' && this.hasAirfield(cityId)) && !hasFoundry) {
+      return { ok: false, reason: '非徵兵核心樞紐（擴建機場或合成兵工廠可就地徵兵）' };
     }
     if (uDef.portOnly && !city.isPort) return { ok: false, reason: '鐵甲艦隊僅能於港城徵召' };
     if (this.isCitySabotaged(cityId)) return { ok: false, reason: '鐵路樞紐斷橋修復中' };
     if (!this.getCitySupplyState(cityId, faction)) return { ok: false, reason: '城市斷補，無法徵召新軍' };
     if (this.getUnitAtCity(cityId)) return { ok: false, reason: '該城已有駐軍（每城限 1 支）' };
+    const cap = this.getFactionUnitCap(faction);
+    if (this.getUnitsByFaction(faction).length >= cap) {
+      return {
+        ok: false,
+        reason: faction === 'republic'
+          ? `已達兩姑寺編制上限（${cap} 支）；可建「佔領區合成兵工廠」各擴編 +${WG_WAR_FOUNDRY_CAP_BONUS}`
+          : `已達聯軍編制上限（${cap} 支）`
+      };
+    }
     if ((this.state.ip[faction] || 0) < uDef.cost) return { ok: false, reason: `軍工 IP 不足（需 ${uDef.cost} IP）` };
     return { ok: true };
   }
@@ -2108,10 +2384,7 @@ export class WargameEngine {
           };
         }
 
-        if (this.hasAirfield(targetCityId)) {
-          delete this.state.airfields[targetCityId];
-          this.addLog(faction, `✈ 【${targetCity.shortName}】之前進野戰機場在易手時損毀。`, 'warn');
-        }
+        this._handleCityStructureLossAndMagic(targetCityId, faction);
         this.state.cityOwners[targetCityId] = faction;
         unit.cityId = targetCityId;
         unit.entrenched = false;
@@ -2206,10 +2479,7 @@ export class WargameEngine {
       // 若守軍遭殲滅且攻軍仍存活，進佔城市（並損毀敵方前進機場）
       if (defenderDestroyed && !attackerDestroyed) {
         captured = true;
-        if (this.hasAirfield(targetCityId)) {
-          delete this.state.airfields[targetCityId];
-          this.addLog(faction, `✈ 【${targetCity.shortName}】之前進野戰機場在易手時損毀。`, 'warn');
-        }
+        this._handleCityStructureLossAndMagic(targetCityId, faction);
         this.state.cityOwners[targetCityId] = faction;
         unit.cityId = targetCityId;
         unit.entrenched = false;
@@ -2764,7 +3034,7 @@ export class WargameEngine {
     const repCore = sc.republicCore || WG_REPUBLIC_CORE;
     const repObj = sc.republicObjectives || WG_REPUBLIC_OBJECTIVES;
 
-    // 反白族聯軍勝利：攻下共和國核心城，或殲滅兩姑寺全軍
+    // 反白族聯軍勝利：攻下共和國核心城、殲滅兩姑寺全軍，或四代魔法 100% 全面威懾且無抑制塔連 2 回合
     const lostCore = repCore.some((cid) => owners[cid] === 'coalition');
     const repUnits = this.getUnitsByFaction('republic').length;
     if (lostCore || repUnits === 0) {
@@ -2778,6 +3048,25 @@ export class WargameEngine {
         canExtend: false
       };
       this.addLog('coalition', `🏆 ${this.state.victory.title}！`, 'victory');
+      this._recordSnapshot(this.state.victory.title);
+      return this.state.victory;
+    }
+
+    if (
+      isGrand &&
+      this.isMagicThreatEnabled() &&
+      (this.state.magicThreat || 0) >= 100 &&
+      this.getNullPylonCount() === 0 &&
+      (this.state.magicMaxStreak || 0) >= 2
+    ) {
+      this.state.victory = {
+        winner: 'coalition',
+        tier: 'magic_deterrence',
+        title: '四代魔法全面威懾勝',
+        summary: '聯軍完成四代空間魔法全面實戰化，而兩姑寺未能保有任何「反空間抑制塔」反制，防線在連續威懾下宣告崩解！',
+        canExtend: false
+      };
+      this.addLog('coalition', `🔮🏆 ${this.state.victory.title}！`, 'victory');
       this._recordSnapshot(this.state.victory.title);
       return this.state.victory;
     }
@@ -2997,6 +3286,59 @@ export class WargameEngine {
       this.state.blockadeTurns[next] = Math.max(0, (this.state.blockadeTurns[next] || 0) - 1);
     }
 
+    // v5.5 四代魔法逐回合推進與空間過載損耗（僅每輪進入兩姑寺回合時結算一次）
+    if (next === 'republic' && this.state.turn >= 2 && this.isMagicThreatEnabled()) {
+      const mInfo = this.getMagicThreatInfo();
+      const prevThreat = this.state.magicThreat || 0;
+      const nextThreat = clamp(Math.round((prevThreat + mInfo.netDelta) * 10) / 10, 0, 100);
+      this.state.magicThreat = nextThreat;
+      const stageNow = getMagicStageForThreat(nextThreat);
+      const pylonCnt = this.getNullPylonCount();
+
+      if (nextThreat >= 100 && pylonCnt === 0) {
+        this.state.magicMaxStreak = (this.state.magicMaxStreak || 0) + 1;
+        this.addLog(
+          'coalition',
+          `🔮 警告！四代魔法威懾達 100% 且兩姑寺無抑制塔（連續 ${this.state.magicMaxStreak}/2 回合），下回合將宣告威懾勝！`,
+          'bad'
+        );
+      } else {
+        this.state.magicMaxStreak = 0;
+      }
+
+      if (stageNow.overloadLoss > 0) {
+        let affected = 0;
+        let deadCnt = 0;
+        const floorVal = (nextThreat >= 100 && pylonCnt === 0) ? 0 : stageNow.overloadFloor;
+        for (const u of [...this.state.units]) {
+          if (u.faction !== 'republic' || u.type === 'fleet') continue;
+          if (this.isCityProtectedByNullPylon(u.cityId)) continue;
+          const nextStr = Math.max(floorVal, u.strength - stageNow.overloadLoss);
+          if (nextStr < u.strength) {
+            u.strength = nextStr;
+            affected++;
+            if (u.strength <= 0) {
+              deadCnt++;
+              this._destroyUnit(u);
+            }
+          }
+        }
+        if (affected > 0) {
+          this.addLog(
+            'republic',
+            `🔮 四代空間過載（${Math.round(nextThreat)}%・${stageNow.label}）：${affected} 支未庇護部隊受創 -${stageNow.overloadLoss}${deadCnt ? `（${deadCnt} 支潰散）` : ''}；速建「📡 反空間抑制塔」可庇護周邊 1 格！`,
+            'warn'
+          );
+        }
+      } else if (mInfo.netDelta > 0 && Math.floor(prevThreat / 25) < Math.floor(nextThreat / 25)) {
+        this.addLog(
+          'coalition',
+          `🔮 四代魔法威脅升至 ${Math.round(nextThreat)}%（${stageNow.label}）：${stageNow.desc}`,
+          'warn'
+        );
+      }
+    }
+
     const hadVictoryBefore = Boolean(this.state.victory);
     this._checkVictory();
     if (!hadVictoryBefore && !this.state.victory) {
@@ -3169,8 +3511,8 @@ export class WargameEngine {
       }
     }
 
-    // 2. 高原鐵路緊急增援：索菲維亞受威脅或兵力偏低時救場（遵守 AI_MAX_UNITS 上限）
-    if (this.canUsePower('plateau_reinforce', faction).ok && this.getUnitsByFaction(faction).length < AI_MAX_UNITS) {
+    // 2. 高原鐵路緊急增援：索菲維亞受威脅或兵力偏低時救場（遵守編制上限）
+    if (this.canUsePower('plateau_reinforce', faction).ok && this.getUnitsByFaction(faction).length < this.getFactionUnitCap(faction)) {
       const myCount = this.getUnitsByFaction(faction).length;
       const sofiaRisk = this.state.cityOwners.sofiavia === faction && this._hasAdjacentFriendlyPresence('sofiavia', 'republic');
       if (sofiaRisk || myCount < 10) {
@@ -3241,7 +3583,8 @@ export class WargameEngine {
     const priorityTargets = this._pickPriorityTargetCoords(faction);
     const coreCities = (faction === 'republic' ? (sc.republicCore || WG_REPUBLIC_CORE) : (sc.coalitionCore || ['osviren', 'sarato']))
       .filter((cid) => this.isCityActive(cid));
-    const maxUnitsCap = sc.isTutorial ? 3 : AI_MAX_UNITS;
+    const maxUnitsCap = sc.isTutorial ? 3 : this.getFactionUnitCap(faction);
+    const aiTargetCap = faction === 'coalition' ? Math.min(AI_MAX_UNITS, maxUnitsCap) : maxUnitsCap;
     const myIp = this.state.ip[faction] || 0;
     const isLateWar = this.state.turn >= 8 && myIp >= 70;
     const infCount = myUnits.filter((u) => u.type === 'infantry').length;
@@ -3289,14 +3632,34 @@ export class WargameEngine {
     const cmdDecision = this._pickAiCommanderAction(faction);
     if (cmdDecision) return cmdDecision;
 
-    // 0.4 工兵搶修斷橋；兩姑寺在經濟充裕時於最靠近前線的野戰據點建設野戰機場
+    // 0.4 工兵搶修斷橋；兩姑寺積極建設持久戰反制工程（反空間抑制塔 / 佔領區合成兵工廠）與前進野戰機場
     if (myIp >= 35 && this.canExecuteEngineer('repair_bridge', null, faction).ok) {
       const broken = this.getEngineerTargets('repair_bridge', faction);
       if (broken.length > 0) {
         return { kind: 'engineer', projectId: 'repair_bridge', cityId: broken[0].cityId };
       }
     }
-    if (faction === 'republic' && myIp >= 95 && myUnits.length < AI_MAX_UNITS && this.canExecuteEngineer('build_airfield', null, faction).ok) {
+    if (faction === 'republic' && this.isMagicThreatEnabled()) {
+      const mInfo = this.getMagicThreatInfo();
+      const needPylon = (mInfo.threat >= 28 && this.getNullPylonCount() < 1)
+        || (mInfo.threat >= 55 && this.getNullPylonCount() < 2)
+        || (mInfo.threat >= 80 && this.getNullPylonCount() < WG_MAX_NULL_PYLONS);
+      if (needPylon && myIp >= 40 && this.canExecuteEngineer('build_null_pylon', null, faction).ok) {
+        const pyTargets = this.getEngineerTargets('build_null_pylon', faction);
+        if (pyTargets.length > 0) {
+          pyTargets.sort((a, b) => this._minDistToCities(a.cityId, priorityTargets) - this._minDistToCities(b.cityId, priorityTargets));
+          return { kind: 'engineer', projectId: 'build_null_pylon', cityId: pyTargets[0].cityId };
+        }
+      }
+      if (myIp >= 45 && this.getWarFoundryCount() < WG_MAX_WAR_FOUNDRIES && this.canExecuteEngineer('build_war_foundry', null, faction).ok) {
+        const wfTargets = this.getEngineerTargets('build_war_foundry', faction);
+        if (wfTargets.length > 0 && (myUnits.length >= aiTargetCap - 2 || this.state.turn >= 5)) {
+          wfTargets.sort((a, b) => this._minDistToCities(a.cityId, priorityTargets) - this._minDistToCities(b.cityId, priorityTargets));
+          return { kind: 'engineer', projectId: 'build_war_foundry', cityId: wfTargets[0].cityId };
+        }
+      }
+    }
+    if (faction === 'republic' && myIp >= 95 && myUnits.length < aiTargetCap && this.canExecuteEngineer('build_airfield', null, faction).ok) {
       const afTargets = this.getEngineerTargets('build_airfield', faction)
         .filter((t) => WG_CITY_BY_ID[t.cityId]?.isOutpost);
       if (afTargets.length > 0) {
@@ -3358,7 +3721,7 @@ export class WargameEngine {
         const eu = this.getUnitAtCity(cid);
         return Boolean(eu && eu.faction === 'republic');
       });
-    const canInstantRefillCore = myIp >= 45 && myUnits.length < AI_MAX_UNITS;
+    const canInstantRefillCore = myIp >= 45 && myUnits.length < aiTargetCap;
 
     // 3. 評估最佳進攻行動（解除無威脅守家死鎖、搶奪黑泉／白水動脈、閃擊追擊與協同集火破防）
     const REP_SOFTEN_TARGETS = new Set(['oslaiwen', 'alvia', 'sefir', 'sofiavia', 'dreva', 'kalmo']);
@@ -3419,6 +3782,9 @@ export class WargameEngine {
           if (isCoalitionWestCounter) {
             score += (a.cityId === 'yindong' || a.cityId === 'op_west_isthmus') ? 75 : 55;
           }
+          if (faction === 'coalition' && (this.hasNullPylon(a.cityId) || this.hasWarFoundry(a.cityId))) {
+            score += this.hasNullPylon(a.cityId) ? 70 : 50;
+          }
           if (faction === 'republic' && u.blitzFollowupBonus) score += 50;
         } else {
           const baseSoften = faction === 'republic'
@@ -3439,6 +3805,9 @@ export class WargameEngine {
           if (isEnemyCore) score += 110;
           if (isCoalitionWestCounter) {
             score += (a.cityId === 'yindong' || a.cityId === 'op_west_isthmus') ? 75 : 55;
+          }
+          if (faction === 'coalition' && (this.hasNullPylon(a.cityId) || this.hasWarFoundry(a.cityId))) {
+            score += this.hasNullPylon(a.cityId) ? 70 : 50;
           }
           if (isNonObjWestSea) score -= 65;
           if (threatensOwnCore) score += 35;
@@ -3736,6 +4105,9 @@ export class WargameEngine {
         isSupplySource: scSupRoots.has(c.id),
         fogged,
         hasAirfield: Boolean(!fogged && this.hasAirfield(c.id)),
+        hasNullPylon: Boolean(!fogged && this.hasNullPylon(c.id)),
+        hasWarFoundry: Boolean(!fogged && this.hasWarFoundry(c.id)),
+        magicProtected: Boolean(!fogged && this.isCityProtectedByNullPylon(c.id)),
         sabotaged: Boolean(!fogged && sabotaged),
         sabotageTurns: fogged ? 0 : (this.state.sabotageTurns[c.id] || 0),
         breached: Boolean(!fogged && this.isCityFortBreached(c.id)),
@@ -3850,6 +4222,11 @@ export class WargameEngine {
       airRangeKm,
       fogOfWar: this.state.fogOfWar,
       viewingFaction: viewing,
+      magicThreatInfo: this.getMagicThreatInfo(),
+      unitCap: {
+        republic: this.getFactionUnitCap('republic'),
+        coalition: this.getFactionUnitCap('coalition')
+      },
       cities,
       edges,
       units,
@@ -3878,6 +4255,8 @@ export class WargameEngine {
         sabotageTurns: Math.max(0, Math.floor(Number(s.sabotageTurns[c.id]) || 0)),
         mineClearedTurns: Math.max(0, Math.floor(Number(s.mineClearedTurns[c.id]) || 0)),
         airfield: s.airfields?.[c.id] || null,
+        nullPylon: s.nullPylons?.[c.id] || null,
+        warFoundry: s.warFoundries?.[c.id] || null,
         fortBreached: Boolean(s.fortBreachedCities?.[c.id])
       };
     }
@@ -3995,6 +4374,9 @@ export class WargameEngine {
       commanders,
       ambushes,
       powerCooldowns,
+      magicThreat: clamp(Number(s.magicThreat) || 0, 0, 100),
+      magicMaxStreak: Math.max(0, Math.floor(Number(s.magicMaxStreak) || 0)),
+      magicDisruptedCities: { ...(s.magicDisruptedCities || {}) },
       victory: s.victory ? { ...s.victory } : null,
       stats: {
         battles: Math.max(0, Math.floor(Number(s.stats?.battles) || 0)),
@@ -4029,7 +4411,7 @@ export class WargameEngine {
       if (!payload || typeof payload !== 'object') {
         return { ok: false, reason: '存檔格式無效' };
       }
-      if (payload.version !== 53 && payload.version !== WARGAME_SAVE_VERSION) {
+      if (payload.version !== 53 && payload.version !== 54 && payload.version !== WARGAME_SAVE_VERSION) {
         return { ok: false, reason: `存檔版本不相容（需 v${WARGAME_SAVE_VERSION}）` };
       }
       const scenarioId = WG_SCENARIO_BY_ID[payload.scenarioId] ? payload.scenarioId : 'grand_campaign';
@@ -4056,14 +4438,20 @@ export class WargameEngine {
         return { ok: false, reason: '單位陣列格式無效' };
       }
 
-      // 驗證全部 35 節點 ID 與歸屬合法性
+      // 驗證全部 41 節點 ID 與歸屬合法性（v53/v54 舊存檔若缺 v5.5 新增 6 座紫點陣地則自動補預設歸屬）
+      const isLegacyPre55 = payload.version <= 54;
       const cityOwners = {};
       const sabotageTurns = {};
       const mineClearedTurns = {};
       const airfields = {};
+      const nullPylons = {};
+      const warFoundries = {};
       const fortBreachedCities = {};
       for (const c of WG_CITIES) {
-        const entry = payload.cities[c.id];
+        let entry = payload.cities[c.id];
+        if (!entry && isLegacyPre55 && WG_V55_NEW_CITY_IDS.has(c.id)) {
+          entry = { owner: c.initialOwner, sabotageTurns: 0, mineClearedTurns: 0 };
+        }
         if (!entry || typeof entry !== 'object' || !isValidOwnerId(entry.owner)) {
           return { ok: false, reason: `節點 ${c.id} 資料缺失或損毀` };
         }
@@ -4081,6 +4469,12 @@ export class WargameEngine {
         mineClearedTurns[c.id] = Math.max(0, Math.floor(Number(entry.mineClearedTurns) || 0));
         if (entry.airfield && isValidFactionId(entry.airfield)) {
           airfields[c.id] = entry.airfield;
+        }
+        if (entry.nullPylon === 'republic' && entry.owner === 'republic') {
+          nullPylons[c.id] = 'republic';
+        }
+        if (entry.warFoundry === 'republic' && entry.owner === 'republic') {
+          warFoundries[c.id] = 'republic';
         }
         if (entry.fortBreached) {
           fortBreachedCities[c.id] = true;
@@ -4276,12 +4670,19 @@ export class WargameEngine {
         powerCooldowns,
         commanders,
         airfields,
+        nullPylons,
+        warFoundries,
         fortBreachedCities,
         ambushCities,
         blockadeTurns: {
           republic: Math.max(0, Math.floor(Number(payload.blockadeTurns?.republic) || 0)),
           coalition: Math.max(0, Math.floor(Number(payload.blockadeTurns?.coalition) || 0))
         },
+        magicThreat: clamp(Number(payload.magicThreat) || 0, 0, 100),
+        magicMaxStreak: Math.max(0, Math.floor(Number(payload.magicMaxStreak) || 0)),
+        magicDisruptedCities: (payload.magicDisruptedCities && typeof payload.magicDisruptedCities === 'object')
+          ? { ...payload.magicDisruptedCities }
+          : {},
         cityOwners,
         sabotageTurns,
         mineClearedTurns,

@@ -6,6 +6,7 @@ import {
   WG_UNIT_TYPES,
   WG_UNIT_TYPE_LIST,
   WG_CITY_BY_ID,
+  WG_CITIES,
   WG_REINFORCE_AMOUNT,
   WG_MAX_CP,
   WG_RANK_THRESHOLDS,
@@ -294,6 +295,8 @@ export class WargameUI {
           ? `<span class="wg-cb-cp" title="控制者每回合額外獲得 +${c.cpBonus} CP">+${c.cpBonus}CP</span>`
           : '';
         const statusHtml = [
+          c.hasNullPylon ? `<span class="wg-cb-pylon" title="反空間抑制塔：庇護周邊 1 格免疫四代過載與折減、降速 -3%/回合">📡</span>` : '',
+          c.hasWarFoundry ? `<span class="wg-cb-foundry" title="佔領區合成兵工廠：+8 IP/回合、可就地徵兵、上限 +2">⚙</span>` : '',
           c.hasAirfield ? `<span class="wg-cb-airfield" title="前進野戰機場：可徵召空運旅、起飛 +100km 且免嚴冬縮程">✈</span>` : '',
           c.unit?.entrenched ? `<span class="wg-cb-entrench" title="掘壕固守 +25% 防禦">🛡</span>` : '',
           c.unit?.shocked ? `<span class="wg-cb-shock" title="空間震盪癱瘓">⚡</span>` : '',
@@ -304,7 +307,7 @@ export class WargameUI {
         ].join('');
         const objDot = c.isObjective ? `<i class="wg-cb-obj"></i>` : '';
 
-        const key = `${c.owner}|${c.isOutpost ? 1 : 0}|${c.cpBonus || 0}|${dispName}|${c.highlight || ''}|${c.isObjective ? 1 : 0}|${c.hasAirfield ? 1 : 0}|${c.sabotaged ? 1 : 0}|${c.breached ? 1 : 0}|${c.ambushed ? 1 : 0}:${c.ambushOwner || ''}|${c.unit ? `${c.unit.faction}:${c.unit.type}:${c.unit.strength}:${c.unit.unsupplied ? 1 : 0}:${c.unit.rank || 0}:${c.unit.entrenched ? 1 : 0}:${c.unit.shocked ? 1 : 0}:${c.unit.blitzReady ? 1 : 0}:${c.unit.commanderId || ''}` : 'none'}`;
+        const key = `${c.owner}|${c.isOutpost ? 1 : 0}|${c.cpBonus || 0}|${dispName}|${c.highlight || ''}|${c.isObjective ? 1 : 0}|${c.hasAirfield ? 1 : 0}|${c.hasNullPylon ? 1 : 0}|${c.hasWarFoundry ? 1 : 0}|${c.sabotaged ? 1 : 0}|${c.breached ? 1 : 0}|${c.ambushed ? 1 : 0}:${c.ambushOwner || ''}|${c.unit ? `${c.unit.faction}:${c.unit.type}:${c.unit.strength}:${c.unit.unsupplied ? 1 : 0}:${c.unit.rank || 0}:${c.unit.entrenched ? 1 : 0}:${c.unit.shocked ? 1 : 0}:${c.unit.blitzReady ? 1 : 0}:${c.unit.commanderId || ''}` : 'none'}`;
         if (el.dataset.sig !== key) {
           el.dataset.sig = key;
           el.className = `wg-city-badge owner-${c.owner}${opCls}${c.highlight ? ` hl-${c.highlight}` : ''}`;
@@ -490,7 +493,8 @@ export class WargameUI {
 
       return `
         <div class="tt-title">${c.isOutpost ? `${esc(c.outpostIcon || '◆')} ` : ''}${esc(c.shortName)} <span class="muted">(${esc(WG_FACTIONS[owner]?.shortName || owner)})</span></div>
-        <div class="tt-meta">${esc(terrain.short)} · 軍工 +${engine.getCityIpYield(c.id)} IP${c.isPort ? ' · 港城' : ''}${engine.hasAirfield(c.id) ? ' · <span style="color:#67e8f9">✈ 野戰機場</span>' : ''}${c.minefield ? (engine.isMinefieldActive(c.id) ? ' · ⚠ 水雷陣' : ' · 已掃雷') : ''}</div>
+        <div class="tt-meta">${esc(terrain.short)} · 軍工 +${engine.getCityIpYield(c.id)} IP${c.isPort ? ' · 港城' : ''}${engine.hasAirfield(c.id) ? ' · <span style="color:#67e8f9">✈ 野戰機場</span>' : ''}${engine.hasNullPylon?.(c.id) ? ' · <span style="color:#c084fc">📡 反空間抑制塔</span>' : ''}${engine.hasWarFoundry?.(c.id) ? ' · <span style="color:#fbbf24">⚙ 合成兵工廠 (+8 IP)</span>' : ''}${c.minefield ? (engine.isMinefieldActive(c.id) ? ' · ⚠ 水雷陣' : ' · 已掃雷') : ''}</div>
+        ${engine.isMagicThreatEnabled?.() && engine.isCityProtectedByNullPylon?.(c.id) ? '<div class="tt-meta" style="color:#c4b5fd">📡 受抑制塔庇護：免疫四代空間過載與折減</div>' : ''}
         ${c.isOutpost ? `<div class="tt-meta" style="color:#fde68a">◆ 野戰據點（禁一般徵兵${engine.hasAirfield(c.id) ? '；已建機場可編空運旅' : '，建機場可編空運旅'}）</div>` : ''}
         ${(c.cpBonus || 0) > 0 ? `<div class="tt-meta" style="color:#e879f9;font-weight:700">⚡ 戰術點紅利：每回合額外 +${c.cpBonus} CP</div>` : ''}
         <div class="tt-meta">${esc(supplyTxt)}</div>
@@ -735,11 +739,27 @@ export class WargameUI {
 
     const actionsMode = (isSpectator && !st.victory) ? 'spectator' : (isAi && !st.victory ? 'ai' : 'human');
 
+    const myUnitsCount = engine.getUnitsByFaction(st.activeFaction).length;
+    const myUnitCap = engine.getFactionUnitCap?.(st.activeFaction) ?? 12;
+    const magic = engine.getMagicThreatInfo?.() || { enabled: false };
+    const magicTip = magic.enabled
+      ? `四代魔法威脅 ${Math.round(magic.threat)}%（${magic.stage.label}）｜基礎 +${magic.baseRate}%/回合，重鎮壓制 ${magic.keyCitiesHeld} 座（-${magic.keyCityReduction}%），反空間抑制塔 ${magic.nullPylonCount} 座（-${magic.pylonReduction}%）→ 淨增速 +${magic.netDelta}%/回合。${magic.immuneToDeterrence ? '【已獲抑制塔免疫 100% 即死敗北】' : '【警告：無抑制塔時 100% 連 2 回合即敗北】'}\n${magic.stage.desc}`
+      : '';
+    const magicHtml = magic.enabled
+      ? `
+        <div class="wg-stat wg-magic-stat stage-${magic.stageIdx}" title="${esc(magicTip)}">
+          <span class="lb">🔮 四代威脅</span>
+          <span class="vl mono" style="color:${esc(magic.stage.color)}">${Math.round(magic.threat)}% <small>(+${magic.netDelta})</small>${magic.immuneToDeterrence ? ' <small class="wg-magic-shield" title="已有抑制塔庇護，免疫即死敗北">📡護</small>' : ''}</span>
+          <div class="wg-magic-bar"><i style="width:${Math.max(0, Math.min(100, magic.threat)).toFixed(1)}%;background:${esc(magic.stage.color)}"></i></div>
+        </div>
+      `
+      : '';
+
     if (this.el.tbDynamic) {
       const turnText = obj.turnLimit ? `第 ${st.turn} / ${obj.turnLimit} 回合` : `第 ${st.turn} 回合`;
       this.el.tbDynamic.innerHTML = `
         <div class="wg-tb-turn">
-          <span class="wg-tb-kicker mono">${esc(obj.scenarioTitle || 'EAST CONTINENT WARGAME')} · v7.5${isSpectator ? ' · 👁 上帝視角' : (st.fogOfWar ? ' · 🌫 迷霧' : '')}</span>
+          <span class="wg-tb-kicker mono">${esc(obj.scenarioTitle || 'EAST CONTINENT WARGAME')} · v7.6${isSpectator ? ' · 👁 上帝視角' : (st.fogOfWar ? ' · 🌫 迷霧' : '')}</span>
           <div class="wg-tb-title">${turnText} · <span style="color:${esc(fac.accent)}">${esc(fac.shortName)}</span>${statusTagHtml}</div>
         </div>
         <div class="wg-season-badge season-${esc(season.id)}" title="${esc(season.name)}：${esc(season.desc)}" style="--season-col:${esc(season.color)}">
@@ -758,6 +778,11 @@ export class WargameUI {
             <span class="lb">指揮點 CP</span>
             <span class="vl mono">${myCp}<small class="muted">/${WG_MAX_CP}</small> <small class="good">(+${cpGain.total})</small></span>
             <div class="wg-cp-bar"><i style="width:${cpPct.toFixed(1)}%"></i></div>
+          </div>
+          ${magicHtml}
+          <div class="wg-stat" title="當前陣營部隊編制上限（兩姑寺可建「佔領區合成兵工廠」各擴編 +2）">
+            <span class="lb">編制</span>
+            <span class="vl mono">${myUnitsCount}/${myUnitCap}</span>
           </div>
           <div class="wg-stat">
             <span class="lb">${obj.extended ? '終極征服' : '稱霸目標'}</span>
@@ -915,10 +940,10 @@ export class WargameUI {
             <span class="wg-ic-tag" style="color:${esc(fac.accent)}">${esc(fac.shortName)} · ${esc(city.nationName)}</span>
             <span class="wg-ic-str mono">+${engine.getCityIpYield(city.id)} IP</span>
           </div>
-          <div class="wg-ic-title">${city.isOutpost ? `${esc(city.outpostIcon || '◆')} ` : ''}${esc(city.shortName)}${city.isPort ? ' ⚓' : ''}${engine.hasAirfield(city.id) ? ' ✈' : ''}${city.isObjective ? ' ★' : ''}</div>
+          <div class="wg-ic-title">${city.isOutpost ? `${esc(city.outpostIcon || '◆')} ` : ''}${esc(city.shortName)}${city.isPort ? ' ⚓' : ''}${engine.hasAirfield(city.id) ? ' ✈' : ''}${engine.hasNullPylon?.(city.id) ? ' 📡' : ''}${engine.hasWarFoundry?.(city.id) ? ' ⚙' : ''}${city.isObjective ? ' ★' : ''}</div>
           <div class="wg-ic-grid mono">
             <span>${esc(terrain.short)}</span>
-            <span>${city.isOutpost ? (engine.hasAirfield(city.id) ? '據點機場（空運）' : '據點（禁一般徵兵）') : city.isRecruitHub ? '可徵兵樞紐' : engine.hasAirfield(city.id) ? '機場（可編空運）' : '前線節點'}</span>
+            <span>${engine.hasWarFoundry?.(city.id) ? '兵工廠（可徵兵）' : city.isOutpost ? (engine.hasAirfield(city.id) ? '據點機場（空運）' : '據點（禁一般徵兵）') : city.isRecruitHub ? '可徵兵樞紐' : engine.hasAirfield(city.id) ? '機場（可編空運）' : '前線節點'}</span>
             ${(city.cpBonus || 0) > 0 ? `<span style="grid-column:1/-1;color:#e879f9;font-weight:700">⚡ 控制紅利：+${city.cpBonus} CP/回合</span>` : ''}
             ${city.resourceLabel ? `<span style="grid-column:1/-1;color:#fde68a">資源：${esc(city.resourceLabel)} (+${city.resourceBonus} IP)</span>` : ''}
             ${city.landmarkTrait ? `<span style="grid-column:1/-1;color:#a5f3fc">地標：${esc(city.landmarkTrait.name)}（${esc(city.landmarkTrait.short)}）</span>` : ''}
@@ -932,6 +957,9 @@ export class WargameUI {
                   ? `✓ ${supplyType === 'trunk' ? '鐵／海幹線滿額補給' : '末段陸路補給'}`
                   : '⚠ 斷補孤城（無連線回補給源）'}
             ${engine.hasAirfield(city.id) ? ' · ✈ 野戰機場' : ''}
+            ${engine.hasNullPylon?.(city.id) ? ' · 📡 反空間抑制塔' : ''}
+            ${engine.hasWarFoundry?.(city.id) ? ' · ⚙ 合成兵工廠 (+8 IP)' : ''}
+            ${engine.isMagicThreatEnabled?.() && engine.isCityProtectedByNullPylon?.(city.id) ? ' · 🛡 免疫四代干擾' : ''}
             ${engine.isCityFortBreached(city.id) ? ' · ⛏ 已破堡' : ''}
             ${showAmbush ? ` · 🕸 ${esc(ambushOwnerLabel)}設伏` : ''}
           </div>
@@ -1111,22 +1139,40 @@ export class WargameUI {
       hintTxt = selectedEngineerId
         ? `<strong style="color:#22d3ee">點青藍城施工</strong>`
         : `${myIp} IP · 戰術工兵`;
-      const cards = WG_ENGINEER_PROJECTS.map((proj) => {
+      const visibleProjs = WG_ENGINEER_PROJECTS.filter((proj) => {
+        if (proj.factionOnly && proj.factionOnly !== st.activeFaction) return false;
+        if (proj.grandOnly && !engine.isMagicThreatEnabled?.()) return false;
+        return true;
+      });
+      const cards = visibleProjs.map((proj) => {
         const chk = engine.canExecuteEngineer(proj.id, null, st.activeFaction);
         const targets = engine.getEngineerTargets(proj.id, st.activeFaction);
         const isSelected = selectedEngineerId === proj.id;
         const disabled = !isHuman || (!isSelected && !chk.ok);
+        const builtCnt = proj.id === 'build_null_pylon'
+          ? (engine.getNullPylonCount?.() || 0)
+          : proj.id === 'build_war_foundry'
+            ? (engine.getWarFoundryCount?.() || 0)
+            : null;
+        const capTag = (builtCnt !== null && proj.maxCount) ? ` [${builtCnt}/${proj.maxCount}]` : '';
+        const metaNote = proj.id === 'build_null_pylon'
+          ? '削威脅 -10%／降速 -3%／護 1 格'
+          : proj.id === 'build_war_foundry'
+            ? '+8 IP／可徵兵／上限 +2'
+            : proj.id === 'build_airfield'
+              ? '射程+100km／免嚴冬'
+              : '即刻恢復 BFS 補給';
         return `
           <button type="button" class="wg-eng-card ${isSelected ? 'active' : ''}" data-wg-act="pick-engineer" data-wg-id="${esc(proj.id)}" ${disabled ? 'disabled' : ''} title="${esc(proj.name)}（${proj.costIp} IP）&#10;${esc(proj.desc)}${!chk.ok && !isSelected ? `&#10;不可施工：${esc(chk.reason)}` : ''}">
             <div class="wg-eng-top">
-              <span class="wg-eng-name">${esc(proj.icon)} ${esc(proj.name)}</span>
+              <span class="wg-eng-name">${esc(proj.icon)} ${esc(proj.name)}${capTag}</span>
               <span class="wg-eng-cost mono">${proj.costIp} IP</span>
             </div>
-            <div class="wg-eng-meta">${targets.length > 0 ? `${targets.length} 座合法城池` : '目前無合法目標'} · ${proj.id === 'build_airfield' ? '射程+100km／免嚴冬' : '即刻恢復 BFS 補給'}</div>
+            <div class="wg-eng-meta">${targets.length > 0 ? `${targets.length} 座合法城池` : '無合法目標'} · ${metaNote}</div>
           </button>
         `;
       }).join('');
-      panelHtml = `<div class="wg-eng-grid">${cards}</div>`;
+      panelHtml = `<div class="wg-eng-grid wg-eng-count-${visibleProjs.length}">${cards}</div>`;
     }
 
     const tabs = [
@@ -1172,7 +1218,7 @@ export class WargameUI {
       const active = sc.id === selectedScId;
       const cleared = Boolean(progress[sc.id]?.cleared);
       const stars = '★'.repeat(sc.difficulty) + '☆'.repeat(5 - sc.difficulty);
-      const cityCount = sc.activeCityIds ? sc.activeCityIds.length : 35;
+      const cityCount = sc.activeCityIds ? sc.activeCityIds.length : WG_CITIES.length;
       return `
         <button type="button" class="wg-sc-card ${active ? 'active' : ''} ${sc.isTutorial ? 'is-tutorial' : ''} ${cleared ? 'cleared' : ''}" data-wg-act="pick-scenario" data-wg-id="${esc(sc.id)}">
           <div class="wg-sc-top">
