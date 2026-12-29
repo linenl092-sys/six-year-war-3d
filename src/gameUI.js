@@ -1859,6 +1859,22 @@ export class GameUI {
       pillWrap.classList.add('hidden');
       ml.classList.remove('hidden');
 
+      const charPortraitUrl = currentEvent.characterId ? getPortraitUrl(currentEvent.characterId) : null;
+      const charColor = currentEvent.characterColor || '#eab308';
+      const charBarHtml = currentEvent.characterName
+        ? `
+          <div class="gm-ev-char-bar" style="--char-col:${esc(charColor)}">
+            ${charPortraitUrl
+              ? `<img class="gm-ev-char-avatar" src="${esc(charPortraitUrl)}" alt="${esc(currentEvent.characterName)}" />`
+              : `<span class="gm-ev-char-avatar monogram" style="color:${esc(charColor)};border-color:${esc(charColor)}">${esc(currentEvent.characterName.slice(0, 1))}</span>`}
+            <div class="gm-ev-char-meta">
+              <div class="gm-ev-char-name"><strong>${esc(currentEvent.characterName)}</strong>${currentEvent.arcName ? `<span class="gm-ev-arc-badge">📜 ${esc(currentEvent.arcName)}${currentEvent.arcStep ? ` · 第 ${currentEvent.arcStep} 幕` : ''}</span>` : ''}</div>
+              ${currentEvent.characterRole ? `<div class="gm-ev-char-role">${esc(currentEvent.characterRole)}</div>` : ''}
+            </div>
+          </div>
+        `
+        : '';
+
       // 6 張核心議會表決卡：真實 160 席投票 GUI
       if (currentEvent.isParliamentVote && engine) {
         const forecast = engine.computeParliamentForecast(currentEvent);
@@ -1941,6 +1957,7 @@ export class GameUI {
                 </div>
               </div>
             </div>
+            ${charBarHtml}
             <h2 class="gm-m-title">${esc(currentEvent.title)}</h2>
             <div class="gm-parl-grid">
               <div class="gm-parl-col-left">
@@ -1979,21 +1996,6 @@ export class GameUI {
       const displayEventBody = isInfernoGreygull
         ? `${currentEvent.body} 【🔥 煉獄 1v15 警告】聯邦早已決定撕毀停戰談判、強制維持敵對圍攻，即使讓渡灰鷗礁也無法使聯邦退戰中立！`
         : currentEvent.body;
-      const charPortraitUrl = currentEvent.characterId ? getPortraitUrl(currentEvent.characterId) : null;
-      const charColor = currentEvent.characterColor || '#eab308';
-      const charBarHtml = currentEvent.characterName
-        ? `
-          <div class="gm-ev-char-bar" style="--char-col:${esc(charColor)}">
-            ${charPortraitUrl
-              ? `<img class="gm-ev-char-avatar" src="${esc(charPortraitUrl)}" alt="${esc(currentEvent.characterName)}" />`
-              : `<span class="gm-ev-char-avatar monogram" style="color:${esc(charColor)};border-color:${esc(charColor)}">${esc(currentEvent.characterName.slice(0, 1))}</span>`}
-            <div class="gm-ev-char-meta">
-              <div class="gm-ev-char-name"><strong>${esc(currentEvent.characterName)}</strong>${currentEvent.arcName ? `<span class="gm-ev-arc-badge">📜 ${esc(currentEvent.arcName)}${currentEvent.arcStep ? ` · 第 ${currentEvent.arcStep} 幕` : ''}</span>` : ''}</div>
-              ${currentEvent.characterRole ? `<div class="gm-ev-char-role">${esc(currentEvent.characterRole)}</div>` : ''}
-            </div>
-          </div>
-        `
-        : '';
       ml.innerHTML = `
         <section class="panel gm-modal gm-event">
           <div class="art-banner art-banner-event">

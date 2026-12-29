@@ -187,6 +187,7 @@ function persistDirectorProgress() {
 function stopDirectorSpecTimers() {
   for (const t of directorSpecTimers) clearTimeout(t);
   directorSpecTimers = [];
+  directorSpecAnnouncedEventId = null;
 }
 
 function scheduleDirectorSpec(fn, delayMs) {
@@ -237,36 +238,43 @@ function runDirectorSpecStep() {
     }
   }
 
-  // 若有待處理事件卡／160 席議會表決卡
+  // 若有待處理事件卡／160 席議會表決卡（只要存在待裁示公文就絕不穿透至 executeTurn）
   const ev = gameEngine.getCurrentEvent();
   if (ev) {
     gameUI.eventCollapsed = false;
-    if (directorSpecAnnouncedEventId !== ev.id) {
-      directorSpecAnnouncedEventId = ev.id;
-      directorSpecStatus = ev.isParliamentVote
-        ? `議會表決《${ev.title.replace(/[《》]/g, '')}》`
-        : `審閱公文《${ev.title.replace(/[《》]/g, '')}》`;
-      syncGameState();
-      const previewMs = spd === 4 ? 140 : spd === 2 ? 380 : 820;
-      scheduleDirectorSpec(() => {
-        const res = resolveDirectorAiEvent(gameEngine, directorSpecResolvedDoctrine || directorSpecStyle);
+    const alreadyAnnounced = directorSpecAnnouncedEventId === ev.id;
+    directorSpecAnnouncedEventId = ev.id;
+    directorSpecStatus = ev.isParliamentVote
+      ? `議會表決《${ev.title.replace(/[《》]/g, '')}》`
+      : `審閱公文《${ev.title.replace(/[《》]/g, '')}》`;
+    syncGameState();
+    const previewMs = alreadyAnnounced
+      ? (spd === 4 ? 40 : 120)
+      : (spd === 4 ? 140 : spd === 2 ? 380 : 820);
+    scheduleDirectorSpec(() => {
+      const cur = gameEngine.getCurrentEvent();
+      if (!cur) {
         directorSpecAnnouncedEventId = null;
-        if (res.ok) {
-          directorSpecStatus = res.summary;
-          persistDirectorProgress();
-          if (res.isParliamentVote) {
-            if (res.passed) soundEngine.playVotePass();
-            else soundEngine.playVoteFail();
-          } else {
-            soundEngine.playStamp();
-          }
-          syncGameState();
+        scheduleDirectorSpec(runDirectorSpecStep, 40);
+        return;
+      }
+      const res = resolveDirectorAiEvent(gameEngine, directorSpecResolvedDoctrine || directorSpecStyle);
+      directorSpecAnnouncedEventId = null;
+      if (res.ok) {
+        directorSpecStatus = res.summary;
+        persistDirectorProgress();
+        if (res.isParliamentVote) {
+          if (res.passed) soundEngine.playVotePass();
+          else soundEngine.playVoteFail();
+        } else {
+          soundEngine.playStamp();
         }
-        const afterMs = spd === 4 ? 40 : spd === 2 ? 120 : 220;
-        scheduleDirectorSpec(runDirectorSpecStep, afterMs);
-      }, previewMs);
-      return;
-    }
+        syncGameState();
+      }
+      const afterMs = spd === 4 ? 40 : spd === 2 ? 120 : 220;
+      scheduleDirectorSpec(runDirectorSpecStep, afterMs);
+    }, previewMs);
+    return;
   }
 
   // 規劃本季內政、配給、政令 LP 與 6 支軍團指令
@@ -2090,6 +2098,7 @@ const gameUI = new GameUI({
       soundEngine.playStamp();
       syncGameState();
     } else {
+      stopDirectorSpecTimers();
       soundEngine.playStamp();
       syncGameState();
       scheduleDirectorSpec(runDirectorSpecStep, 80);
@@ -2890,6 +2899,7 @@ window.addEventListener('keydown', (e) => {
         stopPlayback(false);
         syncGameState();
       } else {
+        stopDirectorSpecTimers();
         soundEngine.playStamp();
         syncGameState();
         scheduleDirectorSpec(runDirectorSpecStep, 80);
