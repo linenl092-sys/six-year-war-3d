@@ -184,7 +184,10 @@ export class GameUI {
   }
 
   initLayoutObserver() {
-    this._onWindowResize = () => this.syncLayoutMetrics();
+    this._onWindowResize = () => {
+      this.syncLayoutMetrics();
+      requestAnimationFrame(() => this.syncLayoutMetrics());
+    };
     window.addEventListener('resize', this._onWindowResize);
     if (typeof ResizeObserver !== 'undefined') {
       this.layoutObserver = new ResizeObserver(() => this.syncLayoutMetrics());
@@ -200,7 +203,10 @@ export class GameUI {
     if (dockH > 0) {
       document.documentElement.style.setProperty('--gm-dock-h', `${Math.ceil(dockH)}px`);
     }
-    const topbarH = this.el?.topbar?.getBoundingClientRect().height || 0;
+    const topbarH = Math.max(
+      this.el?.topbar?.getBoundingClientRect().height || 0,
+      this.el?.topbar?.offsetHeight || 0
+    );
     if (topbarH > 0) {
       document.documentElement.style.setProperty('--gm-topbar-h', `${Math.ceil(topbarH)}px`);
     }

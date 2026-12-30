@@ -118,10 +118,33 @@ function makeRandomSeed() {
 const canvasRoot = document.getElementById('canvas-root');
 const btnGameMode = document.getElementById('btn-game-mode');
 const btnWargameMode = document.getElementById('btn-wargame-mode');
+const hudViewButtons = document.querySelector('#hud-controls .view-buttons');
 const gameEngine = new GameEngine({ difficulty: 'standard' });
 const wargameEngine = new WargameEngine({ mode: 'republic_vs_ai', seed: makeRandomSeed() });
 const soundEngine = new SoundEngine();
 initZhController();
+
+// 動態量測總署長／戰棋模式下右上角控制列實際寬度，寫入 --mode-controls-right 確保頂欄零重疊
+function syncModeControlsRight() {
+  if (!hudViewButtons) return;
+  if (!document.body.classList.contains('game-mode-active') && !document.body.classList.contains('wargame-mode-active')) {
+    return;
+  }
+  const rect = hudViewButtons.getBoundingClientRect();
+  if (rect.width > 0) {
+    const px = Math.ceil(rect.width) + 28; // 右邊距 14px + 安全間距 14px
+    document.documentElement.style.setProperty('--mode-controls-right', `${px}px`);
+    requestAnimationFrame(() => {
+      if (document.body.classList.contains('game-mode-active')) gameUI?.syncLayoutMetrics?.();
+      if (document.body.classList.contains('wargame-mode-active')) wargameUI?.syncLayoutMetrics?.();
+    });
+  }
+}
+if (typeof ResizeObserver !== 'undefined' && hudViewButtons) {
+  new ResizeObserver(syncModeControlsRight).observe(hudViewButtons);
+}
+window.addEventListener('resize', syncModeControlsRight);
+window.addEventListener('syw:zhchange', () => requestAnimationFrame(syncModeControlsRight));
 
 // 啟動時非同步將 Electron 桌面本機 saves/ 同步回 localStorage
 syncDesktopSavesToLocal().then(({ synced }) => {
@@ -2085,6 +2108,10 @@ const { setActiveMode, setGameMode, setWargameMode } = createModeSwitchControlle
     }
     if (gameEngine.getCurrentEvent()) soundEngine.playTelegraph();
     syncGameState();
+    requestAnimationFrame(() => {
+      syncModeControlsRight();
+      gameUI.syncLayoutMetrics?.();
+    });
     if (resumedLabel) {
       gameUI.showToast(`已續接上次總署進度（${resumedLabel}）`);
     }
@@ -2095,6 +2122,10 @@ const { setActiveMode, setGameMode, setWargameMode } = createModeSwitchControlle
     refreshWgSavedSummary();
     if (!wgHasStarted) wgShowSetup = true;
     syncWargameState();
+    requestAnimationFrame(() => {
+      syncModeControlsRight();
+      wargameUI.syncLayoutMetrics?.();
+    });
   },
   onEnterHistorical: () => {
     lastUiMonth = -1;

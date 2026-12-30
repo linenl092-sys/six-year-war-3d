@@ -24,6 +24,7 @@
   --gm-spec-bar-h: 0px;
   --wg-dock-h: 146px;
   --wg-topbar-h: 64px;
+  --mode-controls-right: 500px;
 }
 
 html[data-zh="zh-CN"] {
@@ -2967,7 +2968,7 @@ body.game-mode-active #hud-controls {
   position: fixed;
   top: 12px;
   left: 320px;
-  right: 368px;
+  right: var(--mode-controls-right, 500px);
   width: auto;
   min-width: 0;
   max-width: 860px;
@@ -5387,7 +5388,7 @@ body.game-mode-active #hud-controls {
   position: fixed;
   top: calc(var(--gm-topbar-h, 84px) + 18px);
   left: 320px;
-  right: 368px;
+  right: var(--mode-controls-right, 500px);
   max-width: 860px;
   margin: 0 auto;
   padding: 5px 10px;
@@ -5775,10 +5776,10 @@ body.game-mode-active #hud-controls {
 }
 
 /* 筆電／中螢幕響應式規則（統一置於遊戲模式基礎樣式之後） */
-@media (max-width: 1480px) {
+@media (max-width: 1680px) {
   .gm-topbar {
     left: 14px;
-    right: 368px;
+    right: var(--mode-controls-right, 500px);
     width: auto;
     min-width: 0;
     max-width: none;
@@ -5797,12 +5798,12 @@ body.game-mode-active #hud-controls {
     row-gap: 4px;
   }
   .gm-left {
-    top: calc(var(--gm-topbar-h, 88px) + 18px);
-    max-height: calc(100vh - var(--gm-topbar-h, 88px) - var(--gm-dock-h, 152px) - 42px);
+    top: calc(var(--gm-topbar-h, 98px) + 20px);
+    max-height: calc(100vh - var(--gm-topbar-h, 98px) - var(--gm-dock-h, 152px) - 44px);
   }
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1400px) {
   .gm-top-toggles {
     width: 100%;
     display: flex;
@@ -6012,7 +6013,7 @@ body.wargame-mode-active #hud-controls {
   position: fixed;
   top: 12px;
   left: 14px;
-  right: 368px;
+  right: var(--mode-controls-right, 500px);
   padding: 8px 12px;
   display: flex;
   align-items: center;
@@ -7014,7 +7015,7 @@ body.wargame-mode-active #hud-controls {
   position: fixed;
   top: 14px;
   left: 14px;
-  right: 368px;
+  right: var(--mode-controls-right, 500px);
   width: auto;
   max-width: 760px;
   margin: 0 auto;
@@ -7980,8 +7981,8 @@ body.wargame-mode-active #hud-controls {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-/* 筆電 1280×720 無重疊響應式調整 */
-@media (max-width: 1360px) {
+/* 筆電／中螢幕 1280–1580px 無重疊響應式調整 */
+@media (max-width: 1580px) {
   .wg-topbar {
     flex-wrap: wrap;
     row-gap: 5px;
@@ -8007,7 +8008,10 @@ body.wargame-mode-active #hud-controls {
   .wg-eng-card { padding: 4px 7px; }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1020px) {
+  .gm-topbar { right: 14px; top: 52px; }
+  .gm-left { top: calc(var(--gm-topbar-h, 88px) + 62px); max-height: calc(100vh - var(--gm-topbar-h, 88px) - var(--gm-dock-h, 152px) - 84px); }
+  .gm-spectator-bar { left: 14px; right: 14px; top: calc(var(--gm-topbar-h, 88px) + 58px); }
   .wg-topbar { right: 14px; top: 52px; }
   .wg-replay-bar { top: 52px; right: 14px; }
   .wg-tutorial-banner { left: 14px; right: 14px; max-width: none; top: calc(var(--wg-topbar-h, 88px) + 60px); }

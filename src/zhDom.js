@@ -419,7 +419,7 @@ export function initZhController(options = {}) {
 
   const urlLang = readUrlLangParam();
   const initialVariant = urlLang || normalizeZhVariant(readStorage(storage) || ZH_VARIANTS.TW);
-  applyVariant(initialVariant, { persist: false, force: false });
+  applyVariant(initialVariant, { persist: Boolean(urlLang), force: false });
 
   function setDocumentTitle(rawTitle) {
     const orig = String(rawTitle ?? '');
