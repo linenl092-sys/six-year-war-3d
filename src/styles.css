@@ -5814,6 +5814,9 @@ body.game-mode-active #hud-controls {
     border-top: 1px solid rgba(148, 163, 184, 0.2);
     padding: 5px 0 0;
   }
+}
+
+@media (max-width: 1180px) {
   .gm-action-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
