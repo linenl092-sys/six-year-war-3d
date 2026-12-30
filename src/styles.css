@@ -26,6 +26,10 @@
   --wg-topbar-h: 64px;
 }
 
+html[data-zh="zh-CN"] {
+  --font-ui: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -409,6 +413,32 @@ body {
 .ctrl-btn.small {
   padding: 5px 9px;
   font-size: 12px;
+}
+
+.zh-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 9px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.zh-toggle-btn .zh-opt {
+  color: var(--text-dim);
+  font-weight: 600;
+  transition: color 0.14s;
+}
+
+.zh-toggle-btn .zh-opt.active {
+  color: #38bdf8;
+  font-weight: 800;
+}
+
+.zh-toggle-btn .zh-sep {
+  color: var(--text-dim);
+  opacity: 0.55;
+  font-size: 11px;
 }
 
 .ctrl-btn.play-btn {
@@ -2519,16 +2549,16 @@ body.story-tour-active #layers-panel {
   flex: 1;
 }
 
-@media (max-width: 1480px) {
+@media (max-width: 1560px) {
   #map-mode-bar {
     left: 306px;
-    right: 540px;
+    right: 648px;
     transform: none;
     max-width: none;
   }
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1200px) {
   #map-mode-bar {
     top: auto;
     bottom: calc(var(--dock-h) + 42px);

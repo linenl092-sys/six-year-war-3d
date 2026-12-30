@@ -47,6 +47,7 @@ import {
   createTimelapseBridge,
   createAudioController
 } from './modeController.js';
+import { initZhController } from './zhDom.js';
 
 const SPEEDS = [1, 2, 4]; // 月／秒 基礎倍率
 const BASE_MONTHS_PER_SEC = 1.6;
@@ -120,6 +121,7 @@ const btnWargameMode = document.getElementById('btn-wargame-mode');
 const gameEngine = new GameEngine({ difficulty: 'standard' });
 const wargameEngine = new WargameEngine({ mode: 'republic_vs_ai', seed: makeRandomSeed() });
 const soundEngine = new SoundEngine();
+initZhController();
 
 // 啟動時非同步將 Electron 桌面本機 saves/ 同步回 localStorage
 syncDesktopSavesToLocal().then(({ synced }) => {

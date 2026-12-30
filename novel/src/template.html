@@ -32,6 +32,7 @@
     <div id="hdr-title" class="hdr-title">《白族戰爭》主線典藏</div>
     <div class="hdr-right">
       <button id="btn-toc" class="hdr-btn" type="button" aria-expanded="false" aria-controls="toc-drawer" title="展開章節目錄">☰ <span class="lbl-full">目錄</span></button>
+      <button id="btn-zh-toggle" class="hdr-btn zh-toggle-btn" type="button" data-zh-toggle data-no-zh-convert="1" aria-pressed="false" title="切換為簡體中文"><span class="zh-opt active" data-zh-opt="zh-TW">繁</span><span class="zh-sep">/</span><span class="zh-opt" data-zh-opt="zh-CN">简</span></button>
       <button id="btn-settings" class="hdr-btn" type="button" aria-expanded="false" aria-controls="settings-popover" title="字體與主題設定">Aa</button>
     </div>
   </header>
@@ -68,6 +69,13 @@
         <button type="button" class="set-chip" data-value="640">窄</button>
         <button type="button" class="set-chip" data-value="740">適中</button>
         <button type="button" class="set-chip" data-value="860">寬</button>
+      </div>
+    </div>
+    <div class="set-row">
+      <span class="set-label">字體繁簡</span>
+      <div class="set-group" data-pref="zh" data-no-zh-convert="1">
+        <button type="button" class="set-chip active" data-zh-set="zh-TW" aria-pressed="true">繁體中文</button>
+        <button type="button" class="set-chip" data-zh-set="zh-CN" aria-pressed="false">简体中文</button>
       </div>
     </div>
   </div>

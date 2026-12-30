@@ -1,5 +1,6 @@
 // v6.0 0–72 月戰史縮時錄影匯出器（純離線 Composite 2D Canvas + MediaRecorder）
 import { formatMonthLabel, getMonthEntry, getPhaseForMonth, getSnapshotStats, PHASE_META } from './state.js';
+import { convertZh, getZhVariant } from './zhDom.js';
 
 const RESOLUTIONS = {
   '720p': { w: 1280, h: 720, bitrate: 4_500_000 },
@@ -278,20 +279,24 @@ export class TimelapseRecorder {
 
   _drawLabelsAndTroops(ctx, labelsData, troopsData, mapX, mapY, fs) {
     ctx.save();
+    const isCN = getZhVariant() === 'zh-CN';
+    const zhSans = isCN ? '"Noto Sans SC","Microsoft YaHei",sans-serif' : '"Noto Sans TC","Microsoft JhengHei",sans-serif';
+    const zhMonoSans = isCN ? '"JetBrains Mono","Noto Sans SC",monospace' : '"JetBrains Mono","Noto Sans TC",monospace';
     // 國家標籤
     if (Array.isArray(labelsData) && labelsData.length > 0) {
-      ctx.font = `700 ${Math.round(11.5 * fs)}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      ctx.font = `700 ${Math.round(11.5 * fs)}px ${zhSans}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < labelsData.length; i++) {
         const l = labelsData[i];
         const x = mapX(l.x);
         const y = mapY(l.y);
+        const labelTxt = convertZh(l.name);
         ctx.lineWidth = Math.max(2, 3 * fs);
         ctx.strokeStyle = 'rgba(2,6,23,0.92)';
-        ctx.strokeText(l.name, x, y);
+        ctx.strokeText(labelTxt, x, y);
         ctx.fillStyle = l.occupied ? '#fca5a5' : 'rgba(241,245,249,0.95)';
-        ctx.fillText(l.name, x, y);
+        ctx.fillText(labelTxt, x, y);
       }
     }
 
@@ -328,14 +333,14 @@ export class TimelapseRecorder {
         const t = troopsData[i];
         const x = mapX(t.x);
         const y = mapY(t.y);
-        const txt = t.displayText || t.text;
+        const txt = convertZh(t.displayText || t.text);
         const sc = t.scale || 1;
         const isPow = t.kind === 'captured' || t.kind === 'annihilated';
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(((t.angleDeg || 0) * Math.PI) / 180);
         ctx.globalAlpha = t.opacity ?? 1;
-        ctx.font = `800 ${Math.round((isPow ? 12 : 11.5) * sc * fs)}px "JetBrains Mono","Noto Sans TC",monospace`;
+        ctx.font = `800 ${Math.round((isPow ? 12 : 11.5) * sc * fs)}px ${zhMonoSans}`;
 
         if (isPow) {
           const w = ctx.measureText(txt).width + 14 * fs;
@@ -370,6 +375,9 @@ export class TimelapseRecorder {
     const phase = PHASE_META[phaseId] || PHASE_META.prewar;
     const stats = getSnapshotStats(month);
     const entry = getMonthEntry(rounded);
+    const isCN = getZhVariant() === 'zh-CN';
+    const zhSans = isCN ? '"Noto Sans SC","Microsoft YaHei",sans-serif' : '"Noto Sans TC","Microsoft JhengHei",sans-serif';
+    const zhMonoSans = isCN ? '"JetBrains Mono","Noto Sans SC",monospace' : '"JetBrains Mono","Noto Sans TC",monospace';
 
     // 左上角紀錄片銘牌
     const pad = 22 * fs;
@@ -388,18 +396,18 @@ export class TimelapseRecorder {
     ctx.beginPath();
     ctx.arc(pad + 16 * fs, pad + 20 * fs, 4.5 * fs, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = `700 ${Math.round(10.5 * fs)}px "JetBrains Mono",monospace`;
+    ctx.font = `700 ${Math.round(10.5 * fs)}px ${zhMonoSans}`;
     ctx.fillStyle = 'rgba(186,230,253,0.9)';
     ctx.textAlign = 'left';
-    ctx.fillText(`${phase.label} · ${formatMonthLabel(rounded)}`, pad + 28 * fs, pad + 24 * fs);
+    ctx.fillText(convertZh(`${phase.label} · ${formatMonthLabel(rounded)}`), pad + 28 * fs, pad + 24 * fs);
 
-    ctx.font = `800 ${Math.round(20 * fs)}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+    ctx.font = `800 ${Math.round(20 * fs)}px ${zhSans}`;
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText('白族戰爭・六年戰史縮時', pad + 14 * fs, pad + 52 * fs);
+    ctx.fillText(convertZh('白族戰爭・六年戰史縮時'), pad + 14 * fs, pad + 52 * fs);
 
-    ctx.font = `600 ${Math.round(11.5 * fs)}px "JetBrains Mono","Noto Sans TC",monospace`;
+    ctx.font = `600 ${Math.round(11.5 * fs)}px ${zhMonoSans}`;
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillText(`累計死難：${fmtDead(stats.cumulativeDead)}   活躍戰役：${stats.activeBattles.length}`, pad + 14 * fs, pad + 78 * fs);
+    ctx.fillText(convertZh(`累計死難：${fmtDead(stats.cumulativeDead)}   活躍戰役：${stats.activeBattles.length}`), pad + 14 * fs, pad + 78 * fs);
     ctx.restore();
 
     // 底部字幕與三階段進度條
@@ -444,9 +452,9 @@ export class TimelapseRecorder {
 
     // 當月事件文字
     const tagText = rounded <= 0 ? 'Y0' : `Y${Math.floor((rounded - 1) / 12) + 1}·${String(((rounded - 1) % 12) + 1).padStart(2, '0')}`;
-    const titleText = entry?.title || '白族戰爭爆發前夕';
-    const summaryText = entry?.summary ? ` — ${entry.summary}` : '';
-    ctx.font = `700 ${Math.round(13.5 * fs)}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+    const titleText = convertZh(entry?.title || '白族戰爭爆發前夕');
+    const summaryText = entry?.summary ? ` — ${convertZh(entry.summary)}` : '';
+    ctx.font = `700 ${Math.round(13.5 * fs)}px ${zhSans}`;
     ctx.fillStyle = '#bae6fd';
     ctx.fillText(tagText, trackX, barY + 49 * fs);
     const tagW = ctx.measureText(tagText).width + 12 * fs;

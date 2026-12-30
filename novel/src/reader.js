@@ -1,3 +1,6 @@
+import { initZhController, setZhDocumentTitle } from '../../src/zhDom.js';
+import { matchesZhSearch } from '../../src/zhConvert.js';
+
 const PREFS_KEY = 'syw_novel_prefs_v1';
 const PROGRESS_KEY = 'syw_novel_progress_v1';
 
@@ -87,6 +90,7 @@ function applyPrefs() {
 
   document.querySelectorAll('.set-group').forEach((group) => {
     const key = group.getAttribute('data-pref');
+    if (key === 'zh') return;
     const val = String(state.prefs[key]);
     group.querySelectorAll('.set-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-value') === val);
@@ -208,8 +212,8 @@ function renderTocList() {
     const matched = act.chapters.filter((ch) => {
       if (!query) return true;
       return (
-        ch.title.toLowerCase().includes(query) ||
-        act.title.toLowerCase().includes(query) ||
+        matchesZhSearch(query, ch.title) ||
+        matchesZhSearch(query, act.title) ||
         `第${ch.number}段`.includes(query) ||
         String(ch.number).includes(query)
       );
@@ -310,7 +314,7 @@ function showHome() {
   els.viewHome.classList.remove('hidden');
   els.hdrTitle.textContent = '《白族戰爭》主線典藏';
   els.progressBar.style.width = '0%';
-  document.title = '《白族戰爭》主線小說線上閱讀（第一・二部）';
+  setZhDocumentTitle('《白族戰爭》主線小說線上閱讀（第一・二部）');
   updateResumeCard();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -330,7 +334,7 @@ async function openChapter(id, restoreRatio = null) {
     els.chapterEyebrow.textContent = `${ch.bookLabel} · ${ch.actTitle}`;
     els.chapterTitle.textContent = titleText;
     els.chapterMeta.textContent = `${ch.charCount.toLocaleString('en-US')} 字 · 預估閱讀約 ${ch.readMinutes} 分鐘`;
-    document.title = `${titleText} — 《白族戰爭》${ch.bookLabel}`;
+    setZhDocumentTitle(`${titleText} — 《白族戰爭》${ch.bookLabel}`);
 
     const frag = document.createDocumentFragment();
     for (const para of ch.paragraphs) {
@@ -461,6 +465,7 @@ function bindEvents() {
 
   document.querySelectorAll('.set-group').forEach((group) => {
     const key = group.getAttribute('data-pref');
+    if (key === 'zh') return;
     group.querySelectorAll('.set-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.prefs[key] = btn.getAttribute('data-value');
@@ -507,6 +512,7 @@ function bindEvents() {
 
 async function init() {
   applyPrefs();
+  initZhController();
   bindEvents();
 
   if (location.protocol === 'file:') {

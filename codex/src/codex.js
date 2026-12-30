@@ -10,6 +10,8 @@ import { NATIONS_DATA } from '../../data/nations.js';
 import { BATTLES_DATA, MINOR_BATTLES } from '../../data/battles.js';
 import { WAR_GLOBAL_OVERVIEW, TIMELINE_DATA } from '../../data/timeline.js';
 import { DEMOGRAPHICS_DATA } from '../../data/demographics.js';
+import { initZhController } from '../../src/zhDom.js';
+import { matchesZhSearch } from '../../src/zhConvert.js';
 
 const THEME_KEY = 'syw_codex_theme_v1';
 const VALID_TABS = ['races', 'magitech', 'nations', 'battles', 'timeline', 'economy'];
@@ -532,7 +534,7 @@ function runSearch(rawQuery) {
 
   const hits = [];
   const push = (tab, cat, title, snippet, hay) => {
-    if (String(hay).toLowerCase().includes(q)) {
+    if (matchesZhSearch(q, hay)) {
       hits.push({ tab, cat, title, snippet });
     }
   };
@@ -677,6 +679,7 @@ function bindEvents() {
 }
 
 applyTheme(loadTheme());
+initZhController();
 bindEvents();
 const initialHash = (location.hash || '').replace(/^#/, '').trim();
 state.tab = VALID_TABS.includes(initialHash) ? initialHash : 'races';

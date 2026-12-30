@@ -50,6 +50,11 @@ html[data-theme="light"] {
   --hdr-h: 54px;
 }
 
+html[data-zh="zh-CN"] {
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html { scroll-behavior: smooth; }
@@ -133,6 +138,28 @@ body {
 }
 
 .hdr-btn .lbl-short { display: none; }
+
+.zh-toggle-btn {
+  gap: 3px;
+  padding: 0 9px;
+}
+
+.zh-toggle-btn .zh-opt {
+  color: var(--text-dim);
+  font-weight: 600;
+  transition: color 0.14s;
+}
+
+.zh-toggle-btn .zh-opt.active {
+  color: var(--gold-bright);
+  font-weight: 800;
+}
+
+.zh-toggle-btn .zh-sep {
+  color: var(--text-dim);
+  opacity: 0.55;
+  font-size: 11px;
+}
 
 .hdr-title {
   text-align: center;

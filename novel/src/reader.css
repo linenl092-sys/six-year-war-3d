@@ -63,6 +63,11 @@ html[data-theme="light"] {
   --hdr-h: 54px;
 }
 
+html[data-zh="zh-CN"] {
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+}
+
 body[data-font="serif"] { --reader-font: var(--font-serif); }
 body[data-font="sans"] { --reader-font: var(--font-sans); }
 body[data-size="16"] { --reader-size: 16px; }
@@ -162,6 +167,28 @@ body {
   cursor: pointer;
   white-space: nowrap;
   transition: border-color 0.16s, background 0.16s, color 0.16s;
+}
+
+.zh-toggle-btn {
+  gap: 3px;
+  padding: 0 9px;
+}
+
+.zh-toggle-btn .zh-opt {
+  color: var(--text-dim);
+  font-weight: 600;
+  transition: color 0.14s;
+}
+
+.zh-toggle-btn .zh-opt.active {
+  color: var(--gold-bright);
+  font-weight: 800;
+}
+
+.zh-toggle-btn .zh-sep {
+  color: var(--text-dim);
+  opacity: 0.55;
+  font-size: 11px;
 }
 
 .hdr-btn:hover {
