@@ -5,26 +5,26 @@ const LEGACY_MUTE_KEY = 'sixYearWar_sfxMuted';
 const PREFS_STORAGE_KEY = 'sixYearWar_audioPrefs_v1';
 
 export const BGM_TRACKS = {
-  command: { id: 'command', label: '指揮室前夕（D 小調）', file: './assets/audio/bgm/bgm_command.wav' },
-  tension: { id: 'tension', label: '藍線推進（C 小調）', file: './assets/audio/bgm/bgm_tension.wav' },
-  crisis: { id: 'crisis', label: '黃線危機（F 小調）', file: './assets/audio/bgm/bgm_crisis.wav' },
-  wargame: { id: 'wargame', label: '東大陸戰棋（G 小調）', file: './assets/audio/bgm/bgm_wargame.wav' },
-  ending: { id: 'ending', label: '戰史終局（輓歌）', file: './assets/audio/bgm/bgm_ending.wav' }
+  command: { id: 'command', label: '指揮室前夕（D 小調）', file: './assets/audio/bgm/bgm_command.mp3' },
+  tension: { id: 'tension', label: '藍線推進（C 小調）', file: './assets/audio/bgm/bgm_tension.mp3' },
+  crisis: { id: 'crisis', label: '黃線危機（F 小調）', file: './assets/audio/bgm/bgm_crisis.mp3' },
+  wargame: { id: 'wargame', label: '東大陸戰棋（G 小調）', file: './assets/audio/bgm/bgm_wargame.mp3' },
+  ending: { id: 'ending', label: '戰史終局（輓歌）', file: './assets/audio/bgm/bgm_ending.mp3' }
 };
 
 export const SFX_FILES = {
-  telegraph: './assets/audio/sfx/telegraph.wav',
-  stamp: './assets/audio/sfx/stamp.wav',
-  artillery: './assets/audio/sfx/artillery.wav',
-  blast: './assets/audio/sfx/blast.wav',
-  train: './assets/audio/sfx/train.wav',
-  alarm: './assets/audio/sfx/alarm.wav',
-  vote_pass: './assets/audio/sfx/vote_pass.wav',
-  vote_fail: './assets/audio/sfx/vote_fail.wav',
-  march: './assets/audio/sfx/march.wav',
-  airborne: './assets/audio/sfx/airborne.wav',
-  naval_salvo: './assets/audio/sfx/naval_salvo.wav',
-  capture: './assets/audio/sfx/capture.wav'
+  telegraph: './assets/audio/sfx/telegraph.mp3',
+  stamp: './assets/audio/sfx/stamp.mp3',
+  artillery: './assets/audio/sfx/artillery.mp3',
+  blast: './assets/audio/sfx/blast.mp3',
+  train: './assets/audio/sfx/train.mp3',
+  alarm: './assets/audio/sfx/alarm.mp3',
+  vote_pass: './assets/audio/sfx/vote_pass.mp3',
+  vote_fail: './assets/audio/sfx/vote_fail.mp3',
+  march: './assets/audio/sfx/march.mp3',
+  airborne: './assets/audio/sfx/airborne.mp3',
+  naval_salvo: './assets/audio/sfx/naval_salvo.mp3',
+  capture: './assets/audio/sfx/capture.mp3'
 };
 
 function clamp01(v) {

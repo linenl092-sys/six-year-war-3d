@@ -1,8 +1,10 @@
 // v7.0 離線合成動態 BGM（5 首無縫循環）與分層戰術 SFX（12 種）
-// 純 Node.js DSP，零外部依賴，產出 22050Hz 16-bit 單聲道 PCM WAV 至 assets/audio/
+// 純 Node.js DSP + @breezystack/lamejs（devDependency）壓縮產出 MP3 至 assets/audio/
+// BGM：22050Hz 單聲道 80 kbps MP3；SFX：22050Hz 單聲道 96 kbps MP3
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Mp3Encoder } from '@breezystack/lamejs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -11,30 +13,27 @@ const sfxDir = path.join(rootDir, 'assets', 'audio', 'sfx');
 
 const SR = 22050;
 
-function writeWav(filePath, samples) {
+function writeMp3(filePath, samples, kbps = 80) {
   const n = samples.length;
-  const buf = Buffer.alloc(44 + n * 2);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + n * 2, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(SR, 24);
-  buf.writeUInt32LE(SR * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(n * 2, 40);
+  const pcm = new Int16Array(n);
   for (let i = 0; i < n; i++) {
     let s = samples[i];
     if (s > 1) s = 1;
     else if (s < -1) s = -1;
-    buf.writeInt16LE(Math.round(s * 32767), 44 + i * 2);
+    pcm[i] = Math.round(s * 32767);
   }
+  const encoder = new Mp3Encoder(1, SR, kbps);
+  const frameSize = 1152;
+  const chunks = [];
+  for (let i = 0; i < n; i += frameSize) {
+    const slice = pcm.subarray(i, Math.min(i + frameSize, n));
+    const encoded = encoder.encodeBuffer(slice);
+    if (encoded.length > 0) chunks.push(Buffer.from(encoded));
+  }
+  const flushed = encoder.flush();
+  if (flushed.length > 0) chunks.push(Buffer.from(flushed));
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, buf);
+  fs.writeFileSync(filePath, Buffer.concat(chunks));
 }
 
 function makeRng(seed) {
@@ -268,7 +267,7 @@ function genBgmCommand() {
   addBrass(buf, 18.0, 5.2, 45, 0.09);
   lowpass(buf, 3400);
   const looped = seamlessLoop(addReverb(buf, 0.34, false), loopLen);
-  writeWav(path.join(bgmDir, 'bgm_command.wav'), normalize(addReverb(looped, 0.12, true), 0.78));
+  writeMp3(path.join(bgmDir, 'bgm_command.mp3'), normalize(addReverb(looped, 0.12, true), 0.78), 80);
 }
 
 function genBgmTension() {
@@ -304,7 +303,7 @@ function genBgmTension() {
   hornLine.forEach(([t, m, d]) => addBrass(buf, t, d, m, 0.11));
   lowpass(buf, 3600);
   const looped = seamlessLoop(addReverb(buf, 0.28, false), loopLen);
-  writeWav(path.join(bgmDir, 'bgm_tension.wav'), normalize(looped, 0.8));
+  writeMp3(path.join(bgmDir, 'bgm_tension.mp3'), normalize(looped, 0.8), 80);
 }
 
 function genBgmCrisis() {
@@ -337,7 +336,7 @@ function genBgmCrisis() {
   alarmBrass.forEach(([t, m, d]) => addBrass(buf, t, d, m, 0.13));
   lowpass(buf, 3400);
   const looped = seamlessLoop(addReverb(buf, 0.26, false), loopLen);
-  writeWav(path.join(bgmDir, 'bgm_crisis.wav'), normalize(looped, 0.82));
+  writeMp3(path.join(bgmDir, 'bgm_crisis.mp3'), normalize(looped, 0.82), 80);
 }
 
 function genBgmWargame() {
@@ -376,7 +375,7 @@ function genBgmWargame() {
   theme.forEach(([t, m, d]) => addBrass(buf, t, d, m, 0.10));
   lowpass(buf, 3600);
   const looped = seamlessLoop(addReverb(buf, 0.30, false), loopLen);
-  writeWav(path.join(bgmDir, 'bgm_wargame.wav'), normalize(looped, 0.78));
+  writeMp3(path.join(bgmDir, 'bgm_wargame.mp3'), normalize(looped, 0.78), 80);
 }
 
 function genBgmEnding() {
@@ -404,7 +403,7 @@ function genBgmEnding() {
   elegy.forEach(([t, m, d]) => addPiano(buf, t, d, m, 0.15));
   lowpass(buf, 3500);
   const looped = seamlessLoop(addReverb(buf, 0.40, false), loopLen);
-  writeWav(path.join(bgmDir, 'bgm_ending.wav'), normalize(looped, 0.80));
+  writeMp3(path.join(bgmDir, 'bgm_ending.mp3'), normalize(looped, 0.80), 80);
 }
 
 // ---------- 12 種分層戰術 SFX ----------
@@ -427,7 +426,7 @@ function genSfx() {
         buf[i0 + i] += (Math.sin(Math.PI * 2 * f * t) * 0.72 + rng() * 0.08 * Math.exp(-t * 90)) * env;
       }
     }
-    writeWav(path.join(sfxDir, 'telegraph.wav'), normalize(addReverb(buf, 0.12), 0.72));
+    writeMp3(path.join(sfxDir, 'telegraph.mp3'), normalize(addReverb(buf, 0.12), 0.72), 96);
   }
   // 2. stamp.wav
   {
@@ -442,7 +441,7 @@ function genSfx() {
     }
     lowpass(nBuf, 900);
     for (let i = 0; i < buf.length; i++) buf[i] += nBuf[i] * 0.45;
-    writeWav(path.join(sfxDir, 'stamp.wav'), normalize(buf, 0.84));
+    writeMp3(path.join(sfxDir, 'stamp.mp3'), normalize(buf, 0.84), 96);
   }
   // 3. artillery.wav
   {
@@ -460,7 +459,7 @@ function genSfx() {
     lowpass(rumble, 340);
     bandpass(crack, 1200, 0.5, 1.8);
     for (let i = 0; i < buf.length; i++) buf[i] += rumble[i] * 1.1 + crack[i] * 0.48;
-    writeWav(path.join(sfxDir, 'artillery.wav'), normalize(addReverb(buf, 0.28), 0.90));
+    writeMp3(path.join(sfxDir, 'artillery.mp3'), normalize(addReverb(buf, 0.28), 0.90), 96);
   }
   // 4. blast.wav
   {
@@ -478,7 +477,7 @@ function genSfx() {
     highpass(hi, 1400);
     bandpass(debris, 420, 0.45, 1.9);
     for (let i = 0; i < buf.length; i++) buf[i] += hi[i] * 0.65 + debris[i] * 1.0;
-    writeWav(path.join(sfxDir, 'blast.wav'), normalize(addReverb(buf, 0.30), 0.92));
+    writeMp3(path.join(sfxDir, 'blast.mp3'), normalize(addReverb(buf, 0.30), 0.92), 96);
   }
   // 5. train.wav (蒸汽汽笛 + 鐵軌節奏)
   {
@@ -497,7 +496,7 @@ function genSfx() {
     for (let i = 0; i < buf.length; i++) buf[i] += steam[i] * 0.35;
     addSnare(buf, 0.08, 0.10, rng);
     addSnare(buf, 0.22, 0.08, rng);
-    writeWav(path.join(sfxDir, 'train.wav'), normalize(addReverb(buf, 0.22), 0.78));
+    writeMp3(path.join(sfxDir, 'train.mp3'), normalize(addReverb(buf, 0.22), 0.78), 96);
   }
   // 6. alarm.wav
   {
@@ -513,7 +512,7 @@ function genSfx() {
       }
     }
     lowpass(buf, 680);
-    writeWav(path.join(sfxDir, 'alarm.wav'), normalize(addReverb(buf, 0.18), 0.80));
+    writeMp3(path.join(sfxDir, 'alarm.mp3'), normalize(addReverb(buf, 0.18), 0.80), 96);
   }
   // 7. vote_pass.wav
   {
@@ -524,7 +523,7 @@ function genSfx() {
     addBrass(buf, 0.26, 0.78, 55, 0.16);
     addBrass(buf, 0.26, 0.78, 59, 0.14);
     addBrass(buf, 0.26, 0.78, 62, 0.14);
-    writeWav(path.join(sfxDir, 'vote_pass.wav'), normalize(addReverb(buf, 0.28), 0.84));
+    writeMp3(path.join(sfxDir, 'vote_pass.mp3'), normalize(addReverb(buf, 0.28), 0.84), 96);
   }
   // 8. vote_fail.wav
   {
@@ -535,7 +534,7 @@ function genSfx() {
     addBrass(buf, 0.16, 0.82, 49, 0.16);
     addBrass(buf, 0.18, 0.82, 44, 0.14);
     lowpass(buf, 900);
-    writeWav(path.join(sfxDir, 'vote_fail.wav'), normalize(addReverb(buf, 0.26), 0.84));
+    writeMp3(path.join(sfxDir, 'vote_fail.mp3'), normalize(addReverb(buf, 0.26), 0.84), 96);
   }
   // 9. march.wav (整齊步兵行軍踏步)
   {
@@ -552,7 +551,7 @@ function genSfx() {
       lowpass(tmp, 720);
       for (let i = 0; i < len && i0 + i < buf.length; i++) buf[i0 + i] += tmp[i] * g * 3;
     }
-    writeWav(path.join(sfxDir, 'march.wav'), normalize(buf, 0.78));
+    writeMp3(path.join(sfxDir, 'march.mp3'), normalize(buf, 0.78), 96);
   }
   // 10. airborne.wav (飛艇螺旋槳呼嘯 + 魔晶升壓)
   {
@@ -569,7 +568,7 @@ function genSfx() {
     }
     bandpass(wind, 520, 0.45, 2.2);
     for (let i = 0; i < buf.length; i++) buf[i] += wind[i] * 0.85;
-    writeWav(path.join(sfxDir, 'airborne.wav'), normalize(addReverb(buf, 0.25), 0.80));
+    writeMp3(path.join(sfxDir, 'airborne.mp3'), normalize(addReverb(buf, 0.25), 0.80), 96);
   }
   // 11. naval_salvo.wav (艦隊齊射重低砲 + 海水轟鳴)
   {
@@ -587,7 +586,7 @@ function genSfx() {
       lowpass(nTmp, 300);
       for (let i = 0; i < len && i0 + i < buf.length; i++) buf[i0 + i] += nTmp[i] * g;
     }
-    writeWav(path.join(sfxDir, 'naval_salvo.wav'), normalize(addReverb(buf, 0.32), 0.90));
+    writeMp3(path.join(sfxDir, 'naval_salvo.mp3'), normalize(addReverb(buf, 0.32), 0.90), 96);
   }
   // 12. capture.wav (城池易手短號角)
   {
@@ -597,7 +596,7 @@ function genSfx() {
     addBrass(buf, 0.02, 0.28, 55, 0.16);
     addBrass(buf, 0.22, 0.56, 62, 0.18);
     addBrass(buf, 0.22, 0.56, 67, 0.13);
-    writeWav(path.join(sfxDir, 'capture.wav'), normalize(addReverb(buf, 0.30), 0.82));
+    writeMp3(path.join(sfxDir, 'capture.mp3'), normalize(addReverb(buf, 0.30), 0.82), 96);
   }
 }
 
@@ -609,6 +608,6 @@ genBgmWargame();
 genBgmEnding();
 genSfx();
 
-const totalBytes = [...fs.readdirSync(bgmDir).map((f) => fs.statSync(path.join(bgmDir, f)).size),
-  ...fs.readdirSync(sfxDir).map((f) => fs.statSync(path.join(sfxDir, f)).size)].reduce((a, b) => a + b, 0);
-console.log(`[audio] 完成！共產出 5 首 BGM 與 12 種 SFX，總大小 ${(totalBytes / 1024 / 1024).toFixed(2)} MB`);
+const totalBytes = [...fs.readdirSync(bgmDir).filter((f) => f.endsWith('.mp3')).map((f) => fs.statSync(path.join(bgmDir, f)).size),
+  ...fs.readdirSync(sfxDir).filter((f) => f.endsWith('.mp3')).map((f) => fs.statSync(path.join(sfxDir, f)).size)].reduce((a, b) => a + b, 0);
+console.log(`[audio] 完成！共產出 5 首 BGM 與 12 種 SFX（MP3），總大小 ${(totalBytes / 1024 / 1024).toFixed(2)} MB`);
