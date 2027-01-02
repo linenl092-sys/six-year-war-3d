@@ -34,7 +34,7 @@
 - **《东大陆轻战棋》（`W`）**：回合制战棋模式，内含 **8 场由浅入深战役剧本**（含 **5 回合互动新手教学关**、6 场正史局部战役与全面大战役），支持**攻防胜率预估面板**、战术能力、兵种征募、指挥官部署、铁路工程破坏、**悔棋（`Ctrl/Cmd+Z`）**、**4 槽多槽存档**与 AI 对战／观战回放。
 
 ## 多媒体资产、桌面版与核心升级
-- **多媒体资产管线（`assets/`）**：内置 **5 首动态氛围循环配乐（BGM）**、**12 组战术音效（SFX）**、**6 张复古战争油画事件／终局插图**与 **10 / 12 张油画角色立绘**（含战棋名将与安西、格雷、哈根上将等执政流派领袖），全部采用离线相对路径加载；可由 `npm run build:audio` 重新生成合成音频。
+- **多媒体资产管线（`assets/`）**：内置 **5 首动态氛围循环配乐（BGM）**、**12 组战术音效（SFX）**（已压缩为 MP3，音频总体积约 `1.20 MB`）、**10 张复古战争油画事件／终局插图**与 **12 / 12 张油画角色立绘**（含全部 8 位战棋名将与安西、格雷、哈根上将、贝克等 4 位执政流派领袖），全部采用离线相对路径加载；可由 `npm run build:audio` 重新生成压缩音频。
 - **Electron 桌面版封装（`desktop/`）**：提供独立封装环境（与网页版根目录 `package.json` 隔离，不影响 GitHub Pages 部署速度），支持 `app://` 协议离线执行与本机 `saves/` 存档双写同步；可使用 `npm run desktop` 启动与 `npm run pack:win` 打包 Windows 版本。
 - **v7.5 体验升级**：补齐 **5 回合互动新手教学**、**战斗胜率预估与特殊行动（空降破袭／舰炮炮击）预览面板**、**统一 4 槽多槽存档与复原（Undo）**、**8 场战棋战役剧本**与 **72 张总署长条件分支事件**。
 - **v7.6 人口点地形避峰重构（`popDots.js`）**：严格守恒 **2,278 个战前人口点**（终局熄灭 **600 点**，对应 6,000 万死难），对齐作者手绘原稿分布，结合纯数学 3D 地形高度／坡度查询器避开高山雪脊（`h > 1.4` 归零），并沿 **35 条高精度三阶河谷**与低地海岸聚落分布。
@@ -73,7 +73,7 @@ npm test                # 执行 Node 内置自动化回归测试（CI 部署前
 npm run fetch-vendor    # 由 node_modules 更新 vendor/
 npm run sync-novel      # 从 ../六年戰爭 只读同步主线第一・二部定稿
 npm run sync-codex      # 从 ../six-year-war 只读同步 worldSettings.js 与 magicTech.js
-npm run build:audio     # 重新生成 assets/audio/ 动态 BGM 与 SFX WAV
+npm run build:audio     # 重新生成 assets/audio/ 动态 BGM 与 SFX MP3
 npm run build           # 产出离线 index.html、dist/ 沙盘、dist/novel/ 与 dist/codex/
 npm run desktop:install # 安装 desktop/ 内 Electron 依赖套件
 npm run desktop         # 启动 Electron 桌面版
