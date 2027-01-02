@@ -23,6 +23,7 @@ import { MODE_GUIDES } from './guideData.js';
 import { getPortraitUrl, getWargameBannerUrl } from './assetsManifest.js';
 import { WG_SCENARIOS, WG_SCENARIO_BY_ID } from './wargameScenarios.js';
 import { formatSaveTimestamp, isDesktopSaveAvailable } from './saveManager.js';
+import { renderFlagHtml } from './nationFlags.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -757,10 +758,11 @@ export class WargameUI {
 
     if (this.el.tbDynamic) {
       const turnText = obj.turnLimit ? `第 ${st.turn} / ${obj.turnLimit} 回合` : `第 ${st.turn} 回合`;
+      const activeFlagId = st.activeFaction === 'republic' ? 'lianggusi' : 'empire';
       this.el.tbDynamic.innerHTML = `
         <div class="wg-tb-turn">
           <span class="wg-tb-kicker mono">${esc(obj.scenarioTitle || 'EAST CONTINENT WARGAME')} · v7.6${isSpectator ? ' · 👁 上帝視角' : (st.fogOfWar ? ' · 🌫 迷霧' : '')}</span>
-          <div class="wg-tb-title">${turnText} · <span style="color:${esc(fac.accent)}">${esc(fac.shortName)}</span>${statusTagHtml}</div>
+          <div class="wg-tb-title wg-tb-title-flag">${renderFlagHtml(activeFlagId, { size: 'sm' })}<span>${turnText} · <span style="color:${esc(fac.accent)}">${esc(fac.shortName)}</span>${statusTagHtml}</span></div>
         </div>
         <div class="wg-season-badge season-${esc(season.id)}" title="${esc(season.name)}：${esc(season.desc)}" style="--season-col:${esc(season.color)}">
           <span class="wg-sb-icon">${esc(season.icon)}</span>
@@ -1234,16 +1236,23 @@ export class WargameUI {
     const allowedModes = Array.isArray(selectedSc.allowedModes) ? selectedSc.allowedModes : ['republic_vs_ai'];
     const cards = WG_MODES
       .filter((m) => allowedModes.includes(m.id))
-      .map((m) => `
+      .map((m) => {
+        const modeFlags = m.id === 'republic_vs_ai'
+          ? renderFlagHtml('lianggusi', { size: 'sm' })
+          : m.id === 'coalition_vs_ai'
+            ? `${renderFlagHtml('empire', { size: 'sm' })}${renderFlagHtml('nongpa', { size: 'sm' })}`
+            : `${renderFlagHtml('lianggusi', { size: 'xs' })}<span class="wg-mc-vs">vs</span>${renderFlagHtml('empire', { size: 'xs' })}`;
+        return `
       <button type="button" class="wg-mode-card compact" style="--card-accent:${esc(m.accent)}" data-wg-act="start-mode" data-wg-id="${esc(m.id)}">
         <div class="wg-mc-top">
-          <span class="wg-mc-tag">${esc(m.tag)}</span>
+          <span class="wg-mc-tag wg-mc-tag-flag">${modeFlags}<span>${esc(m.tag)}</span></span>
           <span class="wg-mc-sub">${esc(m.subtitle)}</span>
         </div>
         <div class="wg-mc-title">${esc(m.title)}</div>
         <div class="wg-mc-cta">${m.id === 'ai_spectator' ? '開始觀戰 ▸' : '立即開戰 ▸'}</div>
       </button>
-    `).join('');
+    `;
+      }).join('');
 
     const save = uiState.savedGame && !uiState.savedGame.finished ? uiState.savedGame : null;
     const resumeBannerHtml = save

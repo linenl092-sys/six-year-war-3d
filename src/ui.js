@@ -28,6 +28,7 @@ import {
   getActiveDisruptionsForSegment,
   estimateTravelTimes
 } from './state.js';
+import { getNationFlagMeta, renderFlagHtml } from './nationFlags.js';
 import { getPopDotCountsAtMonth } from './popDots.js';
 import { MODE_GUIDES, markGuideSeen } from './guideData.js';
 import { LabelLayoutSolver } from './labelLayout.js';
@@ -783,16 +784,24 @@ export class WarUI {
       if (!el) {
         el = document.createElement('div');
         el.className = 'map-label';
-        el.textContent = lbl.name;
+        el.innerHTML = `<span class="ml-flag"></span><span class="ml-name"></span>`;
+        el.querySelector('.ml-name').textContent = lbl.name;
         this.el.labelsLayer.appendChild(el);
         this.labelEls.set(lbl.id, el);
+      }
+      const occBy = lbl.occupied && lbl.id !== 'lianggusi' ? 'lianggusi' : '';
+      const flagKey = occBy ? `${lbl.id}->${occBy}` : lbl.id;
+      if (el.dataset.flagKey !== flagKey) {
+        const flagSlot = el.querySelector('.ml-flag');
+        if (flagSlot) flagSlot.innerHTML = renderFlagHtml(lbl.id, { size: 'xs', occupiedBy: occBy });
+        el.dataset.flagKey = flagKey;
       }
       const nextTransform = `translate3d(${lbl.x.toFixed(1)}px, ${lbl.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
       if (this.labelTransforms.get(lbl.id) !== nextTransform) {
         el.style.transform = nextTransform;
         this.labelTransforms.set(lbl.id, nextTransform);
       }
-      if (el.style.display !== 'block') el.style.display = 'block';
+      if (el.style.display !== 'inline-flex') el.style.display = 'inline-flex';
       el.classList.toggle('occupied', lbl.occupied);
     }
     for (const [id, el] of this.labelEls.entries()) {
@@ -937,7 +946,9 @@ export class WarUI {
       } else if (cas) {
         extra = `<div class="tt-meta">戰前 ${fmtNum(cas.preWar)}・總損失 ${cas.popLossPct}</div>`;
       }
-      html = `<div class="tt-title">${esc(geo?.name || hit.nationId)}</div>
+      const ttFlagOcc = st.status === 'occupied' && hit.nationId !== 'lianggusi' ? 'lianggusi' : '';
+      const ttFlag = renderFlagHtml(hit.nationId, { size: 'xs', occupiedBy: ttFlagOcc, className: 'tt-flag' });
+      html = `<div class="tt-title tt-title-flag">${ttFlag}<span>${esc(geo?.name || hit.nationId)}</span></div>
               <div class="tt-meta">${esc(st.label)}</div>${extra}`;
     } else if (hit.type === 'city') {
       const ownerName = COUNTRIES_GEO[hit.owner]?.shortName || hit.owner;
@@ -1213,9 +1224,14 @@ export class WarUI {
       st.status === 'occupied' || st.status === 'core' ? 'occupied' :
       st.status === 'contested' || st.status === 'raided' ? 'contested' : '';
 
+    const flagMeta = getNationFlagMeta(nationId);
+    const flagLgHtml = renderFlagHtml(nationId, { size: 'lg', decorative: false, className: 'drawer-nation-flag' });
     this.el.drawerKind.textContent = '國家戰略檔案';
-    this.el.drawerTitle.textContent = geo.name;
-    this.el.drawerSubtitle.innerHTML = `<span class="status-pill ${pillCls}">${esc(st.label)}</span>`;
+    this.el.drawerTitle.innerHTML = `<span class="drawer-title-flag-row">${flagLgHtml}<span>${esc(geo.name)}</span></span>`;
+    const flagTagHtml = flagMeta
+      ? `<span class="flag-title-pill${flagMeta.canon ? ' is-canon' : ''}">${esc(flagMeta.title)}${flagMeta.canon ? '・正史' : ''}</span>`
+      : '';
+    this.el.drawerSubtitle.innerHTML = `<span class="status-pill ${pillCls}">${esc(st.label)}</span>${flagTagHtml}`;
 
     const milPct = cas && cas.preWar > 0 ? (cas.military / cas.preWar) * 100 : 0;
     const civPct = cas && cas.preWar > 0 ? (cas.civilian / cas.preWar) * 100 : 0;
@@ -1232,6 +1248,7 @@ export class WarUI {
           <dt>要鎮</dt><dd>${esc(nation.primaryCity || '—')}</dd>
           <dt>主體族群</dt><dd>${esc(nation.dominantEthnic)}</dd>
           <dt>政體</dt><dd>${esc(nation.regimeType)}</dd>
+          ${flagMeta ? `<dt>國旗紋章</dt><dd><strong>${esc(flagMeta.title)}</strong> — ${esc(flagMeta.description)}</dd>` : ''}
           <dt>戰爭結局</dt><dd>${esc(nation.warFate)}</dd>
         </dl>
       </div>

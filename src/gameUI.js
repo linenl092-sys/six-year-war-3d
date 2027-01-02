@@ -11,6 +11,7 @@ import {
   getEndingIllustrationUrl
 } from './assetsManifest.js';
 import { formatSaveTimestamp, isDesktopSaveAvailable } from './saveManager.js';
+import { renderFlagHtml } from './nationFlags.js';
 import {
   GAME_DIFFICULTIES,
   THEATERS_DATA,
@@ -913,7 +914,7 @@ export class GameUI {
     this.el.topbar.innerHTML = `
       <div class="gm-turn-box">
         <div class="gm-turn-kicker mono">v5.5 · ${diffBadgeHtml} · ${docBadgeHtml}</div>
-        <div class="gm-turn-title mono">${esc(formatTurnLabel(s.turn))} <span class="muted">/ 24</span></div>
+        <div class="gm-turn-title mono gm-turn-title-flag">${renderFlagHtml('lianggusi', { size: 'xs' })}<span>${esc(formatTurnLabel(s.turn))} <span class="muted">/ 24</span></span></div>
         <div class="gm-turn-bar"><span style="width:${turnPct}%"></span></div>
       </div>
       <div class="gm-gauges">

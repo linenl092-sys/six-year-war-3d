@@ -12,6 +12,7 @@ import { WAR_GLOBAL_OVERVIEW, TIMELINE_DATA } from '../../data/timeline.js';
 import { DEMOGRAPHICS_DATA } from '../../data/demographics.js';
 import { initZhController } from '../../src/zhDom.js';
 import { matchesZhSearch } from '../../src/zhConvert.js';
+import { getNationFlagMeta, renderFlagHtml } from '../../src/nationFlags.js';
 
 const THEME_KEY = 'syw_codex_theme_v1';
 const VALID_TABS = ['races', 'magitech', 'nations', 'battles', 'timeline', 'economy'];
@@ -238,6 +239,11 @@ function renderNations() {
   const cards = NATIONS_DATA.map((n) => {
     const ov = n.overview || {};
     const cs = n.casualtyStats || {};
+    const flag = getNationFlagMeta(n.id);
+    const flagHtml = renderFlagHtml(n.id, { size: 'lg', decorative: false, className: 'codex-nation-flag' });
+    const flagLineHtml = flag
+      ? `<p class="codex-flag-note"><strong>旗幟紋章：</strong>${esc(flag.title)}${flag.canon ? ' <span class="badge flag-canon-badge">原著正史</span>' : ''} — ${esc(flag.description)}</p>`
+      : '';
     const decisions = Array.isArray(ov.vitalDecisions)
       ? `<ul class="list-clean">${ov.vitalDecisions.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`
       : '';
@@ -245,12 +251,16 @@ function renderNations() {
     <article class="card nation-card">
       <div class="nation-stripe" style="background:${esc(n.color)}"></div>
       <div class="nation-head">
-        <div>
-          <div class="card-title" style="font-family:var(--font-serif);font-size:18px">${esc(n.name)} <span class="card-muted" style="font-size:12px">（${esc(n.shortName)}）</span></div>
-          <div class="card-muted">${esc(n.regimeType)}</div>
+        <div class="nation-head-main">
+          ${flagHtml}
+          <div>
+            <div class="card-title" style="font-family:var(--font-serif);font-size:18px">${esc(n.name)} <span class="card-muted" style="font-size:12px">（${esc(n.shortName)}）</span></div>
+            <div class="card-muted">${esc(n.regimeType)}</div>
+          </div>
         </div>
         ${statusBadge(n.status)}
       </div>
+      ${flagLineHtml}
       <p class="card-text">${esc(n.summary)}</p>
       <div class="nation-meta-grid">
         <div><span class="meta-lbl">首都</span><span class="meta-val">${esc(n.capital)}</span></div>
@@ -547,7 +557,10 @@ function runSearch(rawQuery) {
   for (const b of MAGIC_TECH_DATA.thirdGenBranches) push('magitech', '三代分支', b.name, b.definition, `${b.name} ${b.en} ${b.definition} ${b.militaryApp}`);
   push('magitech', '暗魔法原理', '暗魔法與生物科學耦合原理', MAGIC_TECH_DATA.darkMagicCoupling.scientificDefinition, JSON.stringify(MAGIC_TECH_DATA.darkMagicCoupling));
 
-  for (const n of NATIONS_DATA) push('nations', '十六國檔案', n.name, n.summary, `${n.name} ${n.capital} ${n.primaryCity} ${n.dominantEthnic} ${n.summary} ${n.warFate} ${JSON.stringify(n.overview || {})}`);
+  for (const n of NATIONS_DATA) {
+    const flag = getNationFlagMeta(n.id);
+    push('nations', '十六國檔案', n.name, n.summary, `${n.name} ${n.capital} ${n.primaryCity} ${n.dominantEthnic} ${n.summary} ${n.warFate} ${flag ? `${flag.title} ${flag.description}` : ''} ${JSON.stringify(n.overview || {})}`);
+  }
   for (const b of BATTLES_DATA) push('battles', '主要會戰', b.name, b.outcome, `${b.name} ${b.location} ${b.timeframe} ${b.courseOfBattle} ${b.outcome}`);
   for (const m of MINOR_BATTLES) push('battles', '次級交鋒', `${m.name}（第 ${m.year} 年）`, m.summary, `${m.name} ${m.location} ${m.summary} ${m.result}`);
   for (const y of TIMELINE_DATA) {
