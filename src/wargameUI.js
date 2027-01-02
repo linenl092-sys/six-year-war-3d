@@ -758,7 +758,7 @@ export class WargameUI {
 
     if (this.el.tbDynamic) {
       const turnText = obj.turnLimit ? `第 ${st.turn} / ${obj.turnLimit} 回合` : `第 ${st.turn} 回合`;
-      const activeFlagId = st.activeFaction === 'republic' ? 'lianggusi' : 'empire';
+      const activeFlagId = st.activeFaction === 'republic' ? 'lianggusi' : 'coalition';
       this.el.tbDynamic.innerHTML = `
         <div class="wg-tb-turn">
           <span class="wg-tb-kicker mono">${esc(obj.scenarioTitle || 'EAST CONTINENT WARGAME')} · v7.6${isSpectator ? ' · 👁 上帝視角' : (st.fogOfWar ? ' · 🌫 迷霧' : '')}</span>
@@ -1240,8 +1240,8 @@ export class WargameUI {
         const modeFlags = m.id === 'republic_vs_ai'
           ? renderFlagHtml('lianggusi', { size: 'sm' })
           : m.id === 'coalition_vs_ai'
-            ? `${renderFlagHtml('empire', { size: 'sm' })}${renderFlagHtml('nongpa', { size: 'sm' })}`
-            : `${renderFlagHtml('lianggusi', { size: 'xs' })}<span class="wg-mc-vs">vs</span>${renderFlagHtml('empire', { size: 'xs' })}`;
+            ? renderFlagHtml('coalition', { size: 'sm' })
+            : `${renderFlagHtml('lianggusi', { size: 'xs' })}<span class="wg-mc-vs">vs</span>${renderFlagHtml('coalition', { size: 'xs' })}`;
         return `
       <button type="button" class="wg-mode-card compact" style="--card-accent:${esc(m.accent)}" data-wg-act="start-mode" data-wg-id="${esc(m.id)}">
         <div class="wg-mc-top">

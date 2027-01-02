@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { NATION_FLAGS, getNationFlagMeta, renderFlagHtml } from '../src/nationFlags.js';
+import { NATION_FLAGS, FACTION_FLAGS, getNationFlagMeta, renderFlagHtml } from '../src/nationFlags.js';
 import { NATIONS_DATA } from '../data/nations.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -56,4 +56,22 @@ test('Four novel canon flags are marked canon:true and occupied flag swap works'
   assert.ok(occupiedHtml.includes('is-occupied-flag'));
   assert.ok(occupiedHtml.includes('藍白雙星旗（佔領控制）'));
   assert.equal(renderFlagHtml('unknown_id'), '');
+});
+
+test('Hupeng uses dignified emblem and dedicated Anti-White Coalition war flag exists', () => {
+  const hupeng = getNationFlagMeta('hupeng');
+  assert.equal(hupeng.title, '赤橙金弦徽旗');
+
+  const coalition = getNationFlagMeta('coalition');
+  assert.ok(coalition);
+  assert.equal(coalition, FACTION_FLAGS.coalition);
+  assert.equal(coalition.title, '星盾十字旗');
+  assert.ok(coalition.svg.includes('viewBox="0 0 60 40"'));
+  assert.equal(/\bid\s*=/.test(coalition.svg), false);
+  const svgNoNs = coalition.svg.replace('xmlns="http://www.w3.org/2000/svg"', '');
+  assert.equal(/https?:\/\//i.test(svgNoNs), false);
+
+  const html = renderFlagHtml('coalition', { size: 'sm', decorative: false });
+  assert.ok(html.includes('flag-sm'));
+  assert.ok(html.includes('星盾十字旗'));
 });

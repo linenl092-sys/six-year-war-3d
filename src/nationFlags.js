@@ -101,10 +101,10 @@ export const NATION_FLAGS = Object.freeze({
   hupeng: {
     id: 'hupeng',
     name: '胡澎',
-    title: '共鳴金鐘旗',
+    title: '赤橙金弦徽旗',
     canon: false,
-    description: '原創設計：暖橙陶紅配象牙斜帶，中央懸置青銅商鐘與兩側對稱共鳴音波弧，象徵聲族聚居的南方商埠與情報傳音傳統。',
-    svg: '<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><rect width="60" height="40" fill="#c2410c"/><polygon points="0,34 46,0 60,0 60,6 14,40 0,40" fill="#ffedd5" opacity="0.22"/><path d="M18 14 Q13 20 18 26 M14 10 Q7 20 14 30 M42 14 Q47 20 42 26 M46 10 Q53 20 46 30" fill="none" stroke="#fed7aa" stroke-width="1.3" stroke-linecap="round"/><path d="M30 10 C25 10 23 15 23 21 L20.5 26 L39.5 26 L37 21 C37 15 35 10 30 10 Z" fill="#facc15" stroke="#7c2d12" stroke-width="0.8" stroke-linejoin="round"/><circle cx="30" cy="28" r="2.2" fill="#fef08a"/></svg>',
+    description: '原創設計：玄鐵棕上下邊帶與暖陶赤橙主旗面，配細金雙線與深銅菱形紋章盾，盾內刻繪對稱三弦聲徽，體現維羅特南方商市與聲族情報傳訊網絡。',
+    svg: '<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><rect width="60" height="40" fill="#c2410c"/><rect width="60" height="5.5" fill="#1c1917"/><rect y="34.5" width="60" height="5.5" fill="#1c1917"/><rect y="5.5" width="60" height="1.2" fill="#fbbf24"/><rect y="33.3" width="60" height="1.2" fill="#fbbf24"/><polygon points="30,8.5 42.5,20 30,31.5 17.5,20" fill="#292524" stroke="#f59e0b" stroke-width="1.3"/><polygon points="30,11.2 39.2,20 30,28.8 20.8,20" fill="none" stroke="#fde68a" stroke-width="0.6" opacity="0.7"/><g stroke="#fbbf24" stroke-linecap="round"><line x1="30" y1="14" x2="30" y2="26" stroke-width="1.8"/><line x1="26.2" y1="16.2" x2="26.2" y2="23.8" stroke-width="1.4"/><line x1="33.8" y1="16.2" x2="33.8" y2="23.8" stroke-width="1.4"/></g><polygon points="30,24.6 32.4,26.6 30,28.2 27.6,26.6" fill="#fde047"/></svg>',
   },
   russ: {
     id: 'russ',
@@ -132,6 +132,18 @@ export const NATION_FLAGS = Object.freeze({
   },
 });
 
+// 戰棋專屬陣營聯合軍旗（不混入 16 國 NATION_FLAGS，供反白族聯軍獨立識別）
+export const FACTION_FLAGS = Object.freeze({
+  coalition: {
+    id: 'coalition',
+    name: '反白族聯軍',
+    title: '星盾十字旗',
+    canon: false,
+    description: '戰棋聯軍原創軍旗：深靛藍底色融合左右暗紫（染柒帝國）與深青碧（農帕／東方諸邦）分區，疊加銀邊金黃斜交軍事十字與鐵藍星盾雙劍，象徵跨大陸反兩姑寺軍事同盟。',
+    svg: '<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><rect width="60" height="40" fill="#1e1b4b"/><polygon points="0,0 30,20 0,40" fill="#3b0764"/><polygon points="60,0 30,20 60,40" fill="#115e59"/><line x1="0" y1="0" x2="60" y2="40" stroke="#e2e8f0" stroke-width="7.2"/><line x1="60" y1="0" x2="0" y2="40" stroke="#e2e8f0" stroke-width="7.2"/><line x1="0" y1="0" x2="60" y2="40" stroke="#eab308" stroke-width="4.2"/><line x1="60" y1="0" x2="0" y2="40" stroke="#eab308" stroke-width="4.2"/><path d="M22.5 11.5 h15 v10.5 c0 5.5-7.5 9-7.5 9 s-7.5-3.5-7.5-9 z" fill="#0f172a" stroke="#facc15" stroke-width="1.4" stroke-linejoin="round"/><line x1="25.5" y1="25.2" x2="34.5" y2="16.2" stroke="#f8fafc" stroke-width="1.5" stroke-linecap="round"/><line x1="34.5" y1="25.2" x2="25.5" y2="16.2" stroke="#f8fafc" stroke-width="1.5" stroke-linecap="round"/><circle cx="25.2" cy="14.5" r="0.95" fill="#fde047"/><circle cx="27.5" cy="13.2" r="0.95" fill="#fde047"/><circle cx="30" cy="12.7" r="1.1" fill="#fde047"/><circle cx="32.5" cy="13.2" r="0.95" fill="#fde047"/><circle cx="34.8" cy="14.5" r="0.95" fill="#fde047"/></svg>',
+  },
+});
+
 const FLAG_SIZE_CLASS = {
   xs: 'flag-xs',
   sm: 'flag-sm',
@@ -140,12 +152,12 @@ const FLAG_SIZE_CLASS = {
 };
 
 export function getNationFlagMeta(nationId) {
-  return NATION_FLAGS[nationId] || null;
+  return NATION_FLAGS[nationId] || FACTION_FLAGS[nationId] || null;
 }
 
 /**
- * 產出帶布紋光澤包裝之離線 SVG 國旗 HTML
- * @param {string} nationId 國家 id
+ * 產出帶布紋光澤包裝之離線 SVG 國旗／聯軍軍旗 HTML
+ * @param {string} nationId 國家 id 或陣營 id（如 'coalition'）
  * @param {object} [opts]
  * @param {'xs'|'sm'|'md'|'lg'} [opts.size='sm']
  * @param {string} [opts.occupiedBy] 若傳入佔領國 id，改渲染佔領國旗幟（例：'lianggusi'）
@@ -153,8 +165,8 @@ export function getNationFlagMeta(nationId) {
  * @param {boolean} [opts.decorative=true]
  */
 export function renderFlagHtml(nationId, opts = {}) {
-  const effectiveId = opts.occupiedBy && NATION_FLAGS[opts.occupiedBy] ? opts.occupiedBy : nationId;
-  const meta = NATION_FLAGS[effectiveId];
+  const effectiveId = opts.occupiedBy && getNationFlagMeta(opts.occupiedBy) ? opts.occupiedBy : nationId;
+  const meta = getNationFlagMeta(effectiveId);
   if (!meta) return '';
   const sizeCls = FLAG_SIZE_CLASS[opts.size] || FLAG_SIZE_CLASS.sm;
   const extraCls = opts.className ? ` ${opts.className}` : '';
